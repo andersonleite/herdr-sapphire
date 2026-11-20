@@ -56,7 +56,7 @@ worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
     per line; ↑/↓ and Enter or a click opens the file at that line.
 - Changes panel: click a diff line to select it, ⇧-click to extend; ⌘C copies the lines as
   code (no `+`/`-`), ⌥⌘C copies them headed by `path:start-end` in a fenced block, for pasting
-  to an agent; Esc clears. Whole lines only: the list reports clicks per row, not drags.
+  to an agent (removed lines left out, so the code matches the file at those lines); Esc clears. Whole lines only: the list reports clicks per row, not drags.
 
 ## Layout of this repo
 

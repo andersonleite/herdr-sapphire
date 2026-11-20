@@ -202,15 +202,18 @@ export default class Changes extends View {
   copy(withPlace, cx) {
     const picked = this.selected();
     if (!picked || !picked.rows.length) return;
-    const code = picked.rows.map((r) => (r.text === " " ? "" : r.text)).join("\n");
+    // With the place, removed lines are left out (when anything else is selected) so the
+    // code is exactly what the file holds at those lines.
+    const kept = withPlace && picked.rows.some((r) => r.kind !== "-") ? picked.rows.filter((r) => r.kind !== "-") : picked.rows;
+    const code = kept.map((r) => (r.text === " " ? "" : r.text)).join("\n");
     let text = code;
     if (withPlace) {
-      const numbers = picked.rows.filter((r) => r.kind !== "-" && r.number !== undefined).map((r) => r.number);
+      const numbers = kept.filter((r) => r.kind !== "-" && r.number !== undefined).map((r) => r.number);
       const lines = numbers.length ? (numbers[0] === numbers.at(-1) ? `:${numbers[0]}` : `:${numbers[0]}-${numbers.at(-1)}`) : "";
       text = `${this.linesPath}${lines}\n\`\`\`\n${code}\n\`\`\``;
     }
     cx.write_to_clipboard(text);
-    const n = picked.rows.length;
+    const n = kept.length;
     this.copied = `Copied ${n} line${n === 1 ? "" : "s"}`;
     const mark = this.copied;
     cx.timer.after(1500, (cx) => { if (this.copied === mark) { this.copied = null; cx.notify(); } });
@@ -233,7 +236,10 @@ export default class Changes extends View {
     return v_flex().id("changes").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
-        else if (!this.typing && e.key === "c" && e.modifiers.platform && this.sel) { this.copy(e.modifiers.alt, cx); cx.stop_propagation(); }
+        // ⌥C types "ç" on a Mac keyboard, so ⌥⌘C can arrive as either key.
+        else if (!this.typing && e.modifiers.platform && this.sel && (e.key === "c" || e.key === "ç" || /(^|-)[cç]$/i.test(e.keystroke ?? ""))) {
+          this.copy(e.modifiers.alt, cx); cx.stop_propagation();
+        }
         else if (!this.typing && e.key === "escape" && this.sel) { this.sel = null; cx.stop_propagation(); cx.notify(); }
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
