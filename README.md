@@ -54,6 +54,9 @@ worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
   - ↩ in the header: back to where you came from;
   - search box: `/text` searches inside the folder's files (any case, docs included), one row
     per line; ↑/↓ and Enter or a click opens the file at that line.
+- Changes panel: click a diff line to select it, ⇧-click to extend; ⌘C copies the lines as
+  code (no `+`/`-`), ⌥⌘C copies them headed by `path:start-end` in a fenced block, for pasting
+  to an agent; Esc clears. Whole lines only: the list reports clicks per row, not drags.
 
 ## Layout of this repo
 

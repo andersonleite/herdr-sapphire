@@ -141,7 +141,7 @@ export default class Changes extends View {
     if (path && this.lines === text && this.linesPath === path) return;
     this.lines = text; this.linesPath = path;
     const rows = diffRows(lines), width = Math.max(300, ...lines.map(line => line.length * 7 + 50));
-    const show = () => { this.rows = rows; this.diffWidth = width; };
+    const show = () => { this.rows = rows; this.diffWidth = width; this.sel = null; };
     if (!(path && cx)) { show(); return; }
     // The diff shows once its GitHub colors are in, or after HOLD ms plain (the colors come when they come),
     // so it appears colored at once rather than plain and then colored.
@@ -182,9 +182,44 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  diffRow({ kind, number, text, runs }, t) {
+  // Lines picked for copying: a click picks one, ⇧-click extends from it. (A virtual list
+  // reports clicks per row, not drags, so the selection is by whole lines.)
+  select(index, cx) {
+    if (!this.rows[index]) return;
+    this.sel = this.shift && this.sel ? { anchor: this.sel.anchor, end: index } : { anchor: index, end: index };
+    this.handle.focus(); // so ⌘C reaches this panel
+    cx.notify();
+  }
+
+  selected() {
+    if (!this.sel) return null;
+    const from = Math.min(this.sel.anchor, this.sel.end), to = Math.max(this.sel.anchor, this.sel.end);
+    return { from, to, rows: this.rows.slice(from, to + 1).filter((r) => r.kind !== "@") };
+  }
+
+  // ⌘C: the selected lines as code (without the +/- marks). ⌥⌘C: the same, headed by the
+  // file and its line range, for handing to an agent.
+  copy(withPlace, cx) {
+    const picked = this.selected();
+    if (!picked || !picked.rows.length) return;
+    const code = picked.rows.map((r) => (r.text === " " ? "" : r.text)).join("\n");
+    let text = code;
+    if (withPlace) {
+      const numbers = picked.rows.filter((r) => r.kind !== "-" && r.number !== undefined).map((r) => r.number);
+      const lines = numbers.length ? (numbers[0] === numbers.at(-1) ? `:${numbers[0]}` : `:${numbers[0]}-${numbers.at(-1)}`) : "";
+      text = `${this.linesPath}${lines}\n\`\`\`\n${code}\n\`\`\``;
+    }
+    cx.write_to_clipboard(text);
+    const n = picked.rows.length;
+    this.copied = `Copied ${n} line${n === 1 ? "" : "s"}`;
+    const mark = this.copied;
+    cx.timer.after(1500, (cx) => { if (this.copied === mark) { this.copied = null; cx.notify(); } });
+    cx.notify();
+  }
+
+  diffRow({ kind, number, text, runs }, t, picked) {
     if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18")).when(picked, (e) => e.bg(t.selected))
       .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(runs
         ? h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(runs.map((run) => div().flex_none().text_color(run.color).child(run.text)))
@@ -198,11 +233,14 @@ export default class Changes extends View {
     return v_flex().id("changes").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
+        else if (!this.typing && e.key === "c" && e.modifiers.platform && this.sel) { this.copy(e.modifiers.alt, cx); cx.stop_propagation(); }
+        else if (!this.typing && e.key === "escape" && this.sel) { this.sel = null; cx.stop_propagation(); cx.notify(); }
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+        .child(div().flex_1()).when(Boolean(this.copied), (e) => e.child(div().text_size(11).text_color(t.dim).child(this.copied)))
+        .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
       .child(v_flex().id("changes-list").flex_none().h(Math.min(200, Math.max(44, this.files.length * 28 + 12))).overflow_y_scrollbar().p(6).border_b(1).border_color(t.border).children(this.files.map((f) => {
         const parts = f.path.split("/"), name = parts.pop();
         return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
@@ -213,8 +251,15 @@ export default class Changes extends View {
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t))).size_full())))
+          // ⇧ is read off pointer moves, for ⇧-click: the list's click reports only the row.
+          .child(div().id("changes-diff-sheet").w_full().min_w(this.diffWidth).h_full().on_mouse_move((e) => { this.shift = Boolean(e.modifiers.shift); })
+            .child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i), (range) => {
+              const picked = this.selected();
+              return this.rows.slice(range.start, range.end).map((row, k) => {
+                const i = range.start + k;
+                return this.diffRow(row, t, Boolean(picked) && i >= picked.from && i <= picked.to);
+              });
+            }).size_full().on_item_click((key, cx) => this.select(Number(key), cx)))))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_color(t.dim).child("Select a file to view its changes"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
