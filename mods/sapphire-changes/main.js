@@ -14,7 +14,11 @@ const key = () => JSON.stringify(location());
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const HOLD = 1200; // ms a diff waits for its colors before showing plain
-const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
+// Double-click on a diff line lights the name under the pointer. The column comes from the
+// pointer's x: the code starts after the 30px number column and the 10px gap, in an 11px
+// mono font whose glyphs are 0.6em wide.
+const DOUBLE_MS = 450, TEXT_LEFT = 40, FONT = 11, CHAR_EM = 0.6, NAME = /[A-Za-z_$][\w$]*/g;
+const countLines =(text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
 
 // Numbers each diff line once, so a frame only draws the rows on screen.
 function diffRows(lines) {
@@ -63,7 +67,7 @@ export default class Changes extends View {
     if (this.loading || this.busy) return;
     const { cwd, on } = location(), context = key();
     if (context !== this.context) {
-      this.context = context; this.root = null; this.files = []; this.open = null;
+      this.context = context; this.root = null; this.files = []; this.open = null; this.word = this.wordRe = this.wordFiles = this.wordTotal = null;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.watched = null; this.closed = false; this.limited = false;
     }
     if (!cwd) return;
@@ -141,7 +145,7 @@ export default class Changes extends View {
     if (path && this.lines === text && this.linesPath === path) return;
     this.lines = text; this.linesPath = path;
     const rows = diffRows(lines), width = Math.max(300, ...lines.map(line => line.length * 7 + 50));
-    const show = () => { this.rows = rows; this.diffWidth = width; this.sel = null; };
+    const show = () => { this.rows = rows; this.diffWidth = width; this.sel = null; this.countWord(); };
     if (!(path && cx)) { show(); return; }
     // The diff shows once its GitHub colors are in, or after HOLD ms plain (the colors come when they come),
     // so it appears colored at once rather than plain and then colored.
@@ -186,6 +190,10 @@ export default class Changes extends View {
   // reports clicks per row, not drags, so the selection is by whole lines.)
   select(index, cx) {
     if (!this.rows[index]) return;
+    // A second click on the same row soon after is a double-click: light the word under the pointer.
+    const now = Date.now(), double = this.lastClick && this.lastClick.index === index && now - this.lastClick.at < DOUBLE_MS;
+    this.lastClick = double ? null : { index, at: now };
+    if (double) { this.lightWord(index, cx); return; }
     this.sel = this.shift && this.sel ? { anchor: this.sel.anchor, end: index } : { anchor: index, end: index };
     this.handle.focus(); // so ⌘C reaches this panel
     cx.notify();
@@ -220,13 +228,67 @@ export default class Changes extends View {
     cx.notify();
   }
 
+  // The name under the pointer on a double-clicked row, lit everywhere in this diff;
+  // double-clicking it again (or Esc) turns it off.
+  lightWord(index, cx) {
+    const row = this.rows[index];
+    if (!row || row.kind === "@") return;
+    const zoom = settings().zoom || 1, col = Math.floor(((this.pointerX ?? 0) / zoom - TEXT_LEFT) / (FONT * CHAR_EM));
+    let word = null;
+    for (const m of row.text.matchAll(NAME)) if (m.index <= col && col < m.index + m[0].length) { word = m[0]; break; }
+    this.word = !word || word === this.word ? null : word;
+    this.wordRe = this.word ? new RegExp(`(?<![\\w$])${this.word.replace(/\$/g, "\\$")}(?![\\w$])`, "g") : null;
+    this.countWord();
+    this.wordFiles = null; this.wordTotal = null;
+    if (this.word) this.findWord(this.word, cx);
+    cx.notify();
+  }
+
+  countWord() {
+    this.wordCount = this.word ? this.rows.reduce((n, r) => n + (r.kind === "@" ? 0 : (r.text.match(this.wordRe) ?? []).length), 0) : 0;
+  }
+
+  // Where else the word is, in the whole repository (tracked and untracked, .gitignore honored):
+  // a count per file, shown on the changed files that have it, and a total in the header.
+  findWord(word, cx) {
+    const root = this.root, on = this.on, context = this.context;
+    if (!root) return;
+    cx.spawn(async (cx) => {
+      const r = await exec("git", [...READ, "grep", "-c", "-w", "-F", "-I", "--untracked", "-z", "-e", word, "--", "."], { cwd: root, on }).catch(() => null);
+      if (!r || (r.code !== 0 && r.code !== 1) || this.word !== word || this.context !== context) return;
+      const files = {};
+      let total = 0;
+      // -z -c: "path\0count\n" per file.
+      for (const line of r.stdout.split("\n")) {
+        const [path, count] = line.split("\0");
+        if (path && count) { files[path] = Number(count); total += Number(count); }
+      }
+      this.wordFiles = files; this.wordTotal = total;
+      cx.notify();
+    });
+  }
+
+  // A run's text in pieces, the lit word marked: [{ text, lit }].
+  pieces(text) {
+    if (!this.wordRe || !text.includes(this.word)) return [{ text, lit: false }];
+    const out = [];
+    let at = 0;
+    for (const m of text.matchAll(this.wordRe)) {
+      if (m.index > at) out.push({ text: text.slice(at, m.index), lit: false });
+      out.push({ text: m[0], lit: true });
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), lit: false });
+    return out;
+  }
+
   diffRow({ kind, number, text, runs }, t, picked) {
     if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
+    const parts = (runs ?? [{ text, color: t.foreground }]).flatMap((run) => this.pieces(run.text).map((p) => ({ ...p, color: run.color })));
     return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18")).when(picked, (e) => e.bg(t.selected))
       .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(runs
-        ? h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(runs.map((run) => div().flex_none().text_color(run.color).child(run.text)))
-        : div().flex_1().min_w(0).truncate().child(text));
+      .child(h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(parts.map((p) =>
+        div().flex_none().text_color(p.lit ? t.accent_foreground : p.color).when(p.lit, (e) => e.bg(t.accent).rounded(3)).child(p.text))));
   }
 
   render(cx) {
@@ -240,25 +302,29 @@ export default class Changes extends View {
         else if (!this.typing && e.modifiers.platform && this.sel && (e.key === "c" || e.key === "ç" || /(^|-)[cç]$/i.test(e.keystroke ?? ""))) {
           this.copy(e.modifiers.alt, cx); cx.stop_propagation();
         }
-        else if (!this.typing && e.key === "escape" && this.sel) { this.sel = null; cx.stop_propagation(); cx.notify(); }
+        else if (!this.typing && e.key === "escape" && (this.sel || this.word)) { this.sel = null; this.word = this.wordRe = this.wordFiles = this.wordTotal = null; cx.stop_propagation(); cx.notify(); }
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
         .child(div().flex_1()).when(Boolean(this.copied), (e) => e.child(div().text_size(11).text_color(t.dim).child(this.copied)))
+        .when(Boolean(this.word) && !this.copied, (e) => e.child(h_flex().max_w(260).min_w(0).gap(4).items_center().text_size(11)
+          .child(div().min_w(0).truncate().px(5).rounded(4).bg(t.accent).text_color(t.accent_foreground).child(this.word))
+          .child(div().flex_none().text_color(t.dim).child(`${this.wordCount} here${this.wordTotal === null || this.wordTotal === undefined ? "" : ` · ${this.wordTotal} in project`}`))))
         .child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
       .child(v_flex().id("changes-list").flex_none().h(Math.min(200, Math.max(44, this.files.length * 28 + 12))).overflow_y_scrollbar().p(6).border_b(1).border_color(t.border).children(this.files.map((f) => {
         const parts = f.path.split("/"), name = parts.pop();
         return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
           .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
           .child(h_flex().flex_1().min_w(0).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
+          .when(Boolean(this.wordFiles?.[f.path]), (e) => e.child(div().px(5).rounded(4).bg(t.accent).text_color(t.accent_foreground).text_size(10).child(`${this.wordFiles[f.path]}×`)))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           // ⇧ is read off pointer moves, for ⇧-click: the list's click reports only the row.
-          .child(div().id("changes-diff-sheet").w_full().min_w(this.diffWidth).h_full().on_mouse_move((e) => { this.shift = Boolean(e.modifiers.shift); })
+          .child(div().id("changes-diff-sheet").w_full().min_w(this.diffWidth).h_full().on_mouse_move((e) => { this.shift = Boolean(e.modifiers.shift); this.pointerX = e.local_position.x; })
             .child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i), (range) => {
               const picked = this.selected();
               return this.rows.slice(range.start, range.end).map((row, k) => {
