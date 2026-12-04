@@ -68,7 +68,7 @@ export class Menu {
       })
       .children(this.items.map((it, i) => it.separator
         ? div().mx(7).my(4).h(1).flex_none().bg(t.border)
-        : h_flex().id(`gm-${i}`).h(30).flex_none().px(8).gap(9).rounded(7).items_center().cursor_pointer()
+        : h_flex().id(`gm-${i}`).h(30).flex_none().px(8).gap(9).rounded(0).items_center().cursor_pointer()
           .text_color(it.action.type.startsWith("delete") ? t.ansi1 : t.foreground)
           .when(i === this.at || this.busy === i, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.choose(i, cx))

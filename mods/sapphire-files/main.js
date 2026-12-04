@@ -5,7 +5,7 @@
 // line between them drags to resize the tree (remembered; double-click for the default).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, appHome } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, appHome, shared, layout } from "herdr";
 import { index, search } from "./fuzzy.js";
 import { definitions, occurrences, SKIP } from "./definitions.js";
 
@@ -60,6 +60,10 @@ const ROW = 19, CHAR = 7.2; // px: a code line's height and a character's width 
 // path opens that file. The search box's `/text` searches inside the folder's files.
 const WORD = /[A-Za-z_$][\w$]*|[^A-Za-z_$]+/g;
 const MARK_MS = 1800; // how long the line jumped to stays lit
+// Double-click a name in a drawn file: every occurrence of it lights up (as in Changes), and
+// the header shows how many; double-click it again to turn it off. It stays lit across files.
+const DOUBLE_MS = 450, NAME = /[A-Za-z_$][\w$]*/g;
+function wordPattern(word) { return new RegExp(`(?<![\\w$])${word.replace(/\$/g, "\\$")}(?![\\w$])`, "g"); }
 const CONTENT = "/"; // the search box prefix that searches file contents
 const CONTENT_DELAY = 250; // ms after the last keystroke before searching
 const CONTENT_MAX = 1000; // lines listed
@@ -80,7 +84,49 @@ function jsonRuns(line) {
   }
   return runs;
 }
+// Blame (the header's "blame" button, remembered): who last changed each line, when and in
+// which commit, in a column left of the code, one label per run of lines. A click on it
+// opens a card with the commit and its pull request on GitHub: the PR number read off the
+// message ("… (#123)", "Merge pull request #123"), else asked of GitHub with `gh` (only on
+// that click). Every line of the picked commit stays lit.
+const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+const BLAME_W = 230, BLAME_MIN = 110, BLAME_MAX = 700, BLAME_GAP = 10; // px; the column's width drags (remembered)
+const UNCOMMITTED = /^0+$/;
+function ago(time) {
+  const s = Date.now() / 1000 - time;
+  for (const [n, unit] of [[31536000, "y"], [2592000, "mo"], [604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= n) return `${Math.floor(s / n)}${unit}`;
+  return "now";
+}
+// The GitHub page of a remote URL (git@github.com:o/r.git, https://github.com/o/r), else null.
+function github(url) {
+  const m = url?.trim().match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
+}
+// `git blame --porcelain`: each line's commit ({sha, author, time, summary}, shared by its lines).
+function parseBlame(out) {
+  const commits = {}, lines = [];
+  let current = null;
+  for (const l of out.split("\n")) {
+    if (l.startsWith("\t")) { lines.push(current); continue; }
+    const head = l.match(/^([0-9a-f]{40}) \d+ \d+/);
+    if (head) { current = commits[head[1]] ??= { sha: head[1] }; continue; }
+    if (!current) continue;
+    const space = l.indexOf(" "), k = space < 0 ? l : l.slice(0, space), v = space < 0 ? "" : l.slice(space + 1);
+    if (k === "author") current.author = v;
+    else if (k === "author-time") current.time = Number(v);
+    else if (k === "summary") current.summary = v;
+  }
+  return lines;
+}
+
 const SLIDE = 200; // ms, the tree and preview sliding in and out
+// With the whole panel on the window's left or on top (the status bar's dock buttons), the
+// tree docks on the preview's left: everything mirrors. (Right and bottom keep it right.)
+function panelOnLeft() {
+  const find = (n, id) => n?.id === id ? n : (n?.children ?? []).reduce((f, c) => f ?? find(c, id), null);
+  const body = find(layout(), "work-body");
+  return body?.children?.[0]?.id === "panel";
+}
 const TREE_MIN = 140, PREVIEW_MIN = 160; // px, how far the line between them drags
 
 async function directory(path, on) {
@@ -158,6 +204,10 @@ export default class Files extends View {
     // back; the line to light; the candidates listed; a short notice in the header.
     this.codeScroll = VirtualListScrollHandle.new(); this.cmd = false; this.alt = false; this.history = []; this.mark = null; this.picks = null; this.notice = null;
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    // Blame: on or off (remembered), the open file's lines' commits, a note while it loads or
+    // why there is none, the commit picked (its card), the repo's GitHub page.
+    this.word = null; this.wordRe = null; this.lastClick = null;
+    this.blameOn = localStorage.getItem("blame") === "on"; this.blameW = Number(localStorage.getItem("blameWidth")) || BLAME_W; this.blameDrag = false; this.blame = null; this.blameNote = null; this.commit = null;
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
   }
@@ -405,9 +455,12 @@ export default class Files extends View {
     this.code?.release(); this.code = null; this.view = null; this.markdown = null; this.file = path; this.fileError = null;
     this.shownDark = isDark(); // the appearance the preview was colored for (see render)
     this.mark = null; this.picks = null; this.cmd = this.alt = false;
+    this.blame = null; this.blameNote = null; this.commit = null; this.githubUrl = null;
     if (!path) this.history = [];
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
+    if (this.blameOn) this.loadBlame(path, cx);
+    this.findGithub(path, cx);
     cx.spawn(async cx => {
       try {
         const text = await readTextFile(`${root}/${path}`, { on });
@@ -446,6 +499,14 @@ export default class Files extends View {
             return;
           }
         }
+        // With blame on, any other text file is drawn here too (plain), so the column lines up.
+        if (this.blameOn) {
+          const lines = (text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text).replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(/\n$/, "").split("\n");
+          const width = Math.ceil(Math.min(lines.reduce((n, l) => Math.max(n, l.length), 0), 4020) * CHAR);
+          this.view = { count: lines.length, width, runs: i => [{ text: lines[i].length > 4000 ? lines[i].slice(0, 4000) + "… (line truncated)" : lines[i], color: jsonColors().text }] };
+          if (line) this.reveal(line, cx);
+          return;
+        }
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
           font_family: settings().font_family, font_size: 12,
@@ -453,6 +514,148 @@ export default class Files extends View {
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  // The open file's blame (the working copy's lines: ones not committed yet show as such),
+  // and the repository's GitHub page, for the card's links.
+  loadBlame(path, cx) {
+    const context = this.context, root = this.root, on = this.on;
+    this.blameNote = "Loading blame…";
+    cx.spawn(async cx => {
+      // From the file's own folder: the panel's folder may hold several repositories (or be
+      // none), and git finds the one the file is in from there.
+      const slash = path.lastIndexOf("/"), dir = slash < 0 ? root : `${root}/${path.slice(0, slash)}`, name = path.slice(slash + 1);
+      const [b, r] = await Promise.all([
+        exec("git", [...READ, "blame", "--porcelain", "--", name], { cwd: dir, on }).catch(() => null),
+        exec("git", [...READ, "remote", "get-url", "origin"], { cwd: dir, on }).catch(() => null),
+      ]);
+      this.blameDir = dir;
+      if (this.file !== path || !this.current(context) || !this.blameOn) return;
+      this.remote = r?.code === 0 ? github(r.stdout) : null;
+      if (b?.code === 0) { this.blame = parseBlame(b.stdout); this.blameNote = null; }
+      else this.blameNote = /no such path|not a git/i.test(b?.stderr ?? "") ? "Not in git yet" : "No blame for this file";
+      cx.notify();
+    });
+  }
+
+  // The open file's page on GitHub, for the header's GitHub button: its repository (found from
+  // the file's own folder), the branch this one tracks there (else the default, "HEAD"), and
+  // its path in the repository. Only for a file git tracks: a new one isn't on GitHub yet.
+  findGithub(path, cx) {
+    const context = this.context, root = this.root, on = this.on;
+    const slash = path.lastIndexOf("/"), dir = slash < 0 ? root : `${root}/${path.slice(0, slash)}`, name = path.slice(slash + 1);
+    cx.spawn(async cx => {
+      const git = args => exec("git", [...READ, ...args], { cwd: dir, on }).catch(() => null);
+      const [origin, upstream, tracked] = await Promise.all([
+        git(["remote", "get-url", "origin"]),
+        git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]),
+        git(["ls-files", "--full-name", "--error-unmatch", "--", name]),
+      ]);
+      if (this.file !== path || !this.current(context)) return;
+      const page = origin?.code === 0 ? github(origin.stdout) : null, full = tracked?.code === 0 ? tracked.stdout.trim().split("\n")[0] : null;
+      if (!page || !full) return;
+      const ref = upstream?.code === 0 ? upstream.stdout.trim().replace(/^[^/]+\//, "") : "HEAD";
+      this.githubUrl = `${page}/blob/${ref}/${full.split("/").map(encodeURIComponent).join("/")}`;
+      cx.notify();
+    });
+  }
+
+  toggleBlame(cx) {
+    this.blameOn = !this.blameOn;
+    localStorage.setItem("blame", this.blameOn ? "on" : "off");
+    if (this.file) this.show(this.file, cx);
+    cx.notify();
+  }
+
+  // A click on the blame column: that line's commit in the card (again: closes it).
+  pickCommit(index, cx) {
+    const c = this.blame?.[index];
+    if (!c || UNCOMMITTED.test(c.sha) || this.commit?.sha === c.sha) { this.commit = null; cx.notify(); return; }
+    const number = c.summary?.match(/\(#(\d+)\)\s*$/)?.[1] ?? c.summary?.match(/^Merge pull request #(\d+)/)?.[1];
+    this.commit = { ...c, pr: number && this.remote ? { number, url: `${this.remote}/pull/${number}` } : null, looking: false };
+    if (!this.commit.pr && this.remote) this.findPr(this.commit, cx);
+    cx.notify();
+  }
+
+  // GitHub's answer to "which pull request brought this commit" (gh, signed in), on demand.
+  findPr(commit, cx) {
+    const repo = this.remote.replace("https://github.com/", "");
+    commit.looking = true;
+    cx.spawn(async cx => {
+      const r = await exec("gh", ["api", `repos/${repo}/commits/${commit.sha}/pulls`, "--jq", ".[0] | [.number, .html_url, .title] | @tsv"], { cwd: this.blameDir ?? this.root }).catch(() => null);
+      commit.looking = false;
+      const [number, url, title] = r?.code === 0 ? r.stdout.trim().split("\t") : [];
+      if (number && url) commit.pr = { number, url, title };
+      else commit.noPr = r?.code === 0 ? "No pull request" : "GitHub didn't answer (gh)";
+      if (this.commit === commit) cx.notify();
+    });
+  }
+
+  // A run's text in pieces, the lit name's occurrences marked.
+  lit(text) {
+    if (!this.wordRe || !text.includes(this.word)) return [{ text, lit: false }];
+    const out = [];
+    let at = 0;
+    for (const m of text.matchAll(this.wordRe)) {
+      if (m.index > at) out.push({ text: text.slice(at, m.index), lit: false });
+      out.push({ text: m[0], lit: true });
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), lit: false });
+    return out;
+  }
+
+  // How many times the lit name is in the open file (counted once per file and name).
+  wordHits() {
+    const key = `${this.file}\0${this.word}\0${this.view?.count}`;
+    if (this.wordCountKey !== key || this.wordCount === null) {
+      let n = 0;
+      for (let i = 0; i < (this.view?.count ?? 0); i++) n += (this.view.runs(i).map(r => r.text).join("").match(this.wordRe) ?? []).length;
+      this.wordCount = n; this.wordCountKey = key;
+    }
+    return this.wordCount;
+  }
+
+  // One line's cell in the blame column: the label on the first line of each run of lines from
+  // one commit, a hairline between runs, the picked commit's lines lit.
+  blameCell(index, t) {
+    const c = this.blame?.[index], first = c && c !== this.blame[index - 1];
+    const lit = Boolean(c && this.commit && c.sha === this.commit.sha);
+    const cell = h_flex().w(this.blameW).h_full().flex_none().mr(BLAME_GAP).px(8).gap(8).items_center().overflow_hidden().text_size(11).cursor_pointer()
+      .bg(lit ? t.selected : t.surface).when(Boolean(first) && index > 0, el => el.border_t(1).border_color(t.border));
+    if (!c) return cell.when(index === 0, el => el.child(div().text_color(t.dim).child(this.blameNote ?? "")));
+    if (!first) return cell;
+    if (UNCOMMITTED.test(c.sha)) return cell.child(div().text_color(t.blocked).child("not committed yet"));
+    return cell.child(div().w(30).flex_none().text_color(t.dim).child(ago(c.time)))
+      .child(div().w(72).flex_none().truncate().text_color(t.muted).child(c.author ?? ""))
+      .child(div().flex_1().min_w(0).truncate().text_color(lit ? t.foreground : t.dim).child(c.summary ?? ""));
+  }
+
+  // The picked commit: what, who, when, and its links.
+  commitCard(t) {
+    const c = this.commit, open = url => exec("open", [url]).catch(() => null);
+    const button = (id, label, f, strong) => h_flex().id(id).h(24).px(8).flex_none().items_center().cursor_pointer()
+      .bg(strong ? t.accent : t.hover).text_color(strong ? t.accent_foreground : t.foreground).hover(s => s.opacity(0.85))
+      .on_click((_e, cx) => { cx.stop_propagation(); f(cx); }).child(label);
+    const when = new Date(c.time * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    return v_flex().id("files-commit").absolute().bottom(8).left(12).right(12).max_w(640).p(10).gap(6)
+      .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(12)
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().text_color(t.accent).child(c.sha.slice(0, 7)))
+        .child(div().min_w(0).truncate().text_color(t.muted).child(c.author ?? ""))
+        .child(div().flex_none().child(`${when} · ${ago(c.time)} ago`))
+        .child(div().flex_1())
+        .child(div().id("files-commit-close").px(4).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.commit = null; cx.notify(); }).child("×")))
+      .child(div().text_color(t.foreground).child(c.summary ?? ""))
+      .when(Boolean(c.pr?.title) && c.pr.title !== c.summary, el => el.child(div().text_color(t.muted).child(`PR: ${c.pr.title}`)))
+      .child(h_flex().gap(6).items_center().flex_wrap().text_size(11.5)
+        .when(Boolean(c.pr), el => el.child(button("files-commit-pr", `Open PR #${c.pr.number} ↗`, () => open(c.pr.url), true)))
+        .when(Boolean(this.remote), el => el.child(button("files-commit-gh", "Open commit ↗", () => open(`${this.remote}/commit/${c.sha}`), !c.pr)))
+        .child(button("files-commit-sha", "Copy SHA", cx => { cx.write_to_clipboard(c.sha); this.notice = "SHA copied"; cx.timer.after(1500, cx => { if (this.notice === "SHA copied") { this.notice = null; cx.notify(); } }); cx.notify(); }))
+        .when(c.looking, el => el.child(div().text_color(t.dim).child("Looking for the PR…")))
+        .when(!c.looking && !c.pr && Boolean(c.noPr), el => el.child(div().text_color(t.dim).child(c.noPr)))
+        .when(!this.remote, el => el.child(div().text_color(t.dim).child("Not a GitHub repository"))));
   }
 
   // The docked tree's width: the person's own once they drag the line, else about a third.
@@ -486,14 +689,34 @@ export default class Files extends View {
     // (`on_mouse_move` on the sheet behind the rows).
     const s = syntax(), strings = new Set([s.string, s["string.escape"]].map(c => c.toLowerCase()));
     const linked = Boolean(view.code) && (this.cmd || this.alt) && !this.picks;
+    const blame = this.blameOn, left = numbers + gap + (blame ? this.blameW + BLAME_GAP : 0);
     const row = index => h_flex().h(ROW).flex_none().items_center().whitespace_nowrap()
+      .when(blame && Boolean(this.commit) && this.blame?.[index]?.sha === this.commit?.sha, el => el.bg(t.accent + "1a"))
       .when(index === this.mark, el => el.bg(t.selected))
+      .when(blame, el => el.child(this.blameCell(index, t)))
       .when(linked, el => el.id(`files-row-${index}`).cursor_pointer().hover(el => el.bg(t.hover)))
       .child(div().w(numbers).mr(gap).flex_none().text_right().text_color(t.dim).child(String(index + 1)))
-      .children(view.runs(index).map(run => div().flex_none().text_color(run.color).child(run.text)));
+      .children(view.runs(index).flatMap(run => this.lit(run.text).map(p =>
+        div().flex_none().text_color(p.lit ? t.accent_foreground : run.color).when(p.lit, el => el.bg(t.accent)).child(p.text))));
     // The column under the pointer: positions come in window pixels, widths before the zoom.
-    const column = x => Math.floor(x / (settings().zoom || 1) / CHAR - (numbers + gap) / CHAR);
+    const column = x => Math.floor(x / (settings().zoom || 1) / CHAR - left / CHAR);
     const clicked = (key, cx) => {
+      if (blame && this.pointerX !== undefined && this.pointerX / (settings().zoom || 1) < this.blameW) { this.pickCommit(Number(key), cx); return; }
+      // A second plain click on the same line soon after: light the name under the pointer.
+      if (!this.cmd && !this.alt && this.pointerX !== undefined) {
+        const now = Date.now(), double = this.lastClick?.key === key && now - this.lastClick.at < DOUBLE_MS;
+        this.lastClick = double ? null : { key, at: now };
+        if (double) {
+          const col = column(this.pointerX), text = view.runs(Number(key)).map(r => r.text).join("");
+          let word = null;
+          for (const m of text.matchAll(NAME)) if (m.index <= col && col < m.index + m[0].length) { word = m[0]; break; }
+          this.word = !word || word === this.word ? null : word;
+          this.wordRe = this.word ? wordPattern(this.word) : null;
+          this.wordCount = null;
+          cx.notify();
+        }
+        return;
+      }
       if (!linked || this.pointerX === undefined) return;
       const index = Number(key), col = column(this.pointerX), runs = view.runs(index), text = runs.map(r => r.text).join("");
       if (col < 0 || col >= text.length) return;
@@ -512,11 +735,11 @@ export default class Files extends View {
     return div().id("files-code").flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(12)
       .when(Boolean(view.code), el => el.on_hover((hovered, cx) => { if (!hovered && (this.cmd || this.alt)) { this.cmd = this.alt = false; cx.notify(); } }))
       .child(div().id("files-code-x").size_full().overflow_x_scrollbar()
-        .child(div().id("files-code-sheet").w_full().min_w(numbers + gap + view.width + 24).h_full()
+        .child(div().id("files-code-sheet").relative().w_full().min_w(left + view.width + 24).h_full()
           // ⌘ is read off pointer moves: the panel has no keyboard focus to see the key itself.
-          .when(Boolean(view.code), el => el.on_mouse_move((e, cx) => {
+          .when(true, el => el.on_mouse_move((e, cx) => {
             this.pointerX = e.local_position.x;
-            this.cmd = Boolean(e.modifiers.platform); this.alt = Boolean(e.modifiers.alt);
+            this.cmd = Boolean(view.code && e.modifiers.platform); this.alt = Boolean(view.code && e.modifiers.alt);
             // While ⌘ or ⌥ is held, every move redraws so the lit row follows the pointer
             // (the hover style is only re-read when the list paints).
             const lit = this.cmd || this.alt;
@@ -524,8 +747,26 @@ export default class Files extends View {
           }))
           .child(v_virtual_list(id, view.count, ROW, i => String(i),
             range => Array.from({ length: range.end - range.start }, (_, k) => row(range.start + k))).track_scroll(this.codeScroll).size_full()
-            .when(Boolean(view.code), el => el.on_item_click(clicked)))))
+            .when(true, el => el.on_item_click(clicked)))
+          // The blame column's right edge: a grip, lit on hover; drag to resize, double-click for
+          // the default. While dragging, a clear sheet over the code takes the pointer.
+          .when(blame, el => el.child(div().id("files-blame-resize").absolute().top_0().h_full().left(this.blameW - 3).w(7).cursor_col_resize()
+            .border_l(2).border_color(this.blameDrag ? t.accent : "#00000000").hover(s => s.border_color(t.accent))
+            .on_mouse_down("left", (e, cx) => {
+              cx.stop_propagation();
+              if (e.click_count === 2) { this.blameDrag = false; this.blameW = BLAME_W; localStorage.removeItem("blameWidth"); }
+              else this.blameDrag = true;
+              cx.notify();
+            })))
+          .when(blame && this.blameDrag, el => el.child(div().id("files-blame-drag").absolute().inset_0().cursor_col_resize()
+            .on_mouse_move((e, cx) => {
+              const w = Math.max(BLAME_MIN, Math.min(BLAME_MAX, Math.round(e.local_position.x / (settings().zoom || 1))));
+              if (w !== this.blameW) { this.blameW = w; cx.notify(); }
+            })
+            .on_mouse_up("left", (_e, cx) => { this.blameDrag = false; localStorage.setItem("blameWidth", String(this.blameW)); cx.notify(); })
+            .on_hover((hovered, cx) => { if (!hovered && this.blameDrag) { this.blameDrag = false; localStorage.setItem("blameWidth", String(this.blameW)); cx.notify(); } })))))
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
+      .when(blame && Boolean(this.commit), el => el.child(this.commitCard(t)))
       .when(Boolean(this.picks), el => el.child(this.picksView(t)));
   }
 
@@ -545,7 +786,7 @@ export default class Files extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(hit.text))),
     ]);
     return div().id("files-picks-sheet").absolute().inset_0().on_click((_e, cx) => { this.picks = null; cx.notify(); })
-      .child(v_flex().id("files-picks").absolute().top(8).left(12).right(12).max_w(640).max_h(ROW * 18 + 40).rounded(8).overflow_hidden()
+      .child(v_flex().id("files-picks").absolute().top(8).left(12).right(12).max_w(640).max_h(ROW * 18 + 40).rounded(0).overflow_hidden()
         .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(12)
         .on_click((_e, cx) => cx.stop_propagation())
         .child(h_flex().h(28).px(10).flex_none().items_center().gap(6).border_b(1).border_color(t.border).text_color(t.dim).text_size(11.5)
@@ -560,7 +801,7 @@ export default class Files extends View {
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(0).cursor_pointer()
         .when(path === this.file, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
         .child(entry.dir ? svg(`mods/sapphire-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
@@ -572,18 +813,31 @@ export default class Files extends View {
     return out;
   }
 
+  // Changes' "Open in Files": a full path asked for (shared "files.request"), opened once its
+  // folder is this panel's (or under it).
+  takeRequest(cx) {
+    const want = shared("files.request");
+    // (A stale one, from before a reload, is let go.)
+    if (!want || want.at === this.requestAt || !this.root || Date.now() - want.at > 10000) return;
+    this.requestAt = want.at;
+    const base = this.root.replace(/\/+$/, "") + "/";
+    if (want.path.startsWith(base)) this.open(want.path.slice(base.length), cx);
+    else this.say("That file is outside this folder", cx);
+  }
+
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
+    this.takeRequest(cx);
     // A light/dark switch: the open preview was colored for the other appearance, redo it.
     if (this.file && this.shownDark !== undefined && this.shownDark !== isDark()) this.show(this.file, cx);
-    const t = theme(), open = Boolean(this.file);
+    const t = theme(), open = Boolean(this.file), left = panelOnLeft();
     // Beside a preview, the tree takes about a third of the panel. The preview's width is
     // the one animated value: 0 with no file, the rest of the panel beside the tree, all of
     // it with the tree hidden. The tree fills what is left, so both slide together.
     const treeWidth = this.docked();
     const previewWidth = !open ? 0 : this.pinned ? Math.max(0, this.width - treeWidth) : this.width;
     const count = this.content !== null ? this.contentHits.length : this.hits.length; // rows the arrow keys walk
-    const searchBar = () => h_flex().id("files-search").track_focus(this.searchHandle).h(30).flex_none().mx(6).mt(6).px(8).gap(6).items_center().rounded(7)
+    const searchBar = () => h_flex().id("files-search").track_focus(this.searchHandle).h(30).flex_none().mx(6).mt(6).px(8).gap(6).items_center().rounded(0)
       .border_1().border_color(this.searching ? t.accent : t.border)
       .on_click(() => this.input.focus())
       .on_key_down((e, cx) => {
@@ -596,20 +850,20 @@ export default class Files extends View {
       })
       .child(svg("mods/sapphire-files/search.svg").size(14).flex_none().text_color(t.dim))
       .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
-      .when(Boolean(this.query), el => el.child(h_flex().id("files-search-clear").size(18).flex_none().items_center().justify_center().rounded(5).cursor_pointer().hover(s => s.bg(t.hover))
+      .when(Boolean(this.query), el => el.child(h_flex().id("files-search-clear").size(18).flex_none().items_center().justify_center().rounded(0).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); this.input.set_value(""); this.setQuery("", cx); this.input.focus(); })
         .child(svg("mods/sapphire-files/x.svg").size(12).text_color(t.dim))));
     const hit = (found, i) => {
       const { path, base } = found.file, name = path.slice(base), folder = path.slice(0, Math.max(0, base - 1));
       // No handlers here: a virtual list takes its rows' clicks itself (on_item_click below).
-      return h_flex().h(28).mx(6).px(8).gap(7).items_center().rounded(7).cursor_pointer().overflow_hidden().whitespace_nowrap()
+      return h_flex().h(28).mx(6).px(8).gap(7).items_center().rounded(0).cursor_pointer().overflow_hidden().whitespace_nowrap()
         .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .child(svg("mods/sapphire-files/file.svg").size(14).flex_none().text_color(t.muted))
         .child(h_flex().flex_none().children(marked(name, base, found.marks, t.foreground, t.accent)))
         .child(h_flex().flex_1().min_w(0).overflow_hidden().text_size(11.5).children(marked(folder, 0, found.marks, t.dim, t.accent)));
     };
     // `/text`: one row per matching line, the file dim and the line's text after it.
-    const contentHit = (found, i) => h_flex().h(28).mx(6).px(8).gap(7).items_center().rounded(7).cursor_pointer().overflow_hidden().whitespace_nowrap().text_size(11.5)
+    const contentHit = (found, i) => h_flex().h(28).mx(6).px(8).gap(7).items_center().rounded(0).cursor_pointer().overflow_hidden().whitespace_nowrap().text_size(11.5)
       .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .child(div().flex_none().max_w(180).truncate().text_color(t.dim).child(`${found.path.split("/").pop()}:${found.line}`))
       .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family ?? "JetBrains Mono").text_color(t.foreground).child(found.text));
@@ -631,12 +885,12 @@ export default class Files extends View {
       .children(this.rows("", 0, [], t))
       .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
       .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")));
-    return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+    return v_flex().id("files").size_full().min_h(0).rounded(0).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(open, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
         // After a ⌘-click jump: back to where it came from.
-        .when(open && this.history.length > 0, el => el.child(h_flex().id("files-history-back").h(22).px(6).flex_none().items_center().gap(4).rounded(6).cursor_pointer()
+        .when(open && this.history.length > 0, el => el.child(h_flex().id("files-history-back").h(22).px(6).flex_none().items_center().gap(4).rounded(0).cursor_pointer()
           .text_size(11.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => this.back(cx))
           .child("↩").child(div().max_w(160).truncate().child(`${this.history[this.history.length - 1].path.split("/").pop()}:${this.history[this.history.length - 1].line}`))))
@@ -644,43 +898,70 @@ export default class Files extends View {
           .child(this.notice ?? (this.looking ? `Looking for ${this.looking}…` : this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
         // Markdown only: its source, or how it reads.
         .when(open && this.markdown !== null, el => el.child(h_flex().flex_none().gap(2).children([["source", "code", false], ["rendered", "eye", true]].map(([name, icon, rendered]) =>
-          h_flex().id(`files-md-${name}`).size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+          h_flex().id(`files-md-${name}`).size(24).flex_none().items_center().justify_center().rounded(0).cursor_pointer()
             .when(this.rendered === rendered, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { this.rendered = rendered; localStorage.setItem("markdown", name); cx.notify(); })
             .child(svg(`mods/sapphire-files/${icon}.svg`).size(15).text_color(this.rendered === rendered ? t.foreground : t.dim))))))
-        .when(open, el => el.child(h_flex().id("files-tree-toggle").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+        .when(open && Boolean(this.word) && Boolean(this.view), el => el.child(h_flex().id("files-word").flex_none().max_w(220).gap(4).items_center().text_size(11).cursor_pointer()
+          .on_click((_e, cx) => { this.word = this.wordRe = null; cx.notify(); })
+          .child(div().min_w(0).truncate().px(5).bg(t.accent).text_color(t.accent_foreground).child(this.word))
+          .child(div().flex_none().text_color(t.dim).child(`${this.wordHits()}×`))))
+        .when(open, el => el.child(h_flex().id("files-blame").h(24).px(7).flex_none().items_center().cursor_pointer().text_size(11.5)
+          .when(this.blameOn, el => el.bg(t.selected).text_color(t.foreground)).when(!this.blameOn, el => el.text_color(t.dim)).hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => this.toggleBlame(cx)).child("blame")))
+        .when(open && Boolean(this.githubUrl), el => el.child(h_flex().id("files-github").size(24).flex_none().items_center().justify_center().cursor_pointer()
+          .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Open on GitHub")
+          .on_click(() => exec("open", [this.githubUrl]).catch(() => null))
+          .child(svg("mods/sapphire-files/github.svg").size(15))))
+        .when(open, el => el.child(h_flex().id("files-tree-toggle").size(24).flex_none().items_center().justify_center().rounded(0).cursor_pointer()
           .when(this.pinned, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { this.pinned = !this.pinned; localStorage.setItem("tree", this.pinned ? "shown" : "hidden"); cx.notify(); })
-          .child(svg("mods/sapphire-files/panel-right.svg").size(15).text_color(this.pinned ? t.foreground : t.dim)))))
+          .child(svg(`mods/sapphire-files/panel-${left ? "left" : "right"}.svg`).size(15).text_color(this.pinned ? t.foreground : t.dim)))))
       .child(h_flex().id("files-body").relative().flex_1().min_h(0).items_start()
         // Reported in window pixels; widths written here are before the app's zoom.
         .on_size_change((size, cx) => { const width = Math.round(size.width / (settings().zoom || 1)); if (width !== this.width) { this.width = width; cx.notify(); } })
         // Both sides clip: their content keeps its final width while the edge between them moves.
-        .child(v_flex().id("files-preview").w(previewWidth).h_full().min_h(0).flex_none().overflow_hidden()
-          .when(!this.dragging, el => el.transition("width", { duration: SLIDE, easing: "ease-out" })) // a drag follows the pointer
-          .when(open, el => el.child(v_flex().w(previewWidth).flex_1().min_h(0)
-            .child(this.view ? this.codeView(t) : this.markdown !== null && this.rendered ? this.markdownView() : this.code ? Editor.new(this.code).flex_1().min_h(0) : this.fileError ? div().p(12).text_color(t.dim).child(this.fileError) : div()))))
-        .child(v_flex().id("files-side").flex_1().min_w(0).h_full().min_h(0).overflow_hidden()
+        // The tree sits right of the preview, or left of it when the panel is on the left.
+        .children(left ? [v_flex().id("files-side").flex_1().min_w(0).h_full().min_h(0).overflow_hidden()
           .child(v_flex().w_full().flex_1().min_h(0)
-            .when(open, el => el.min_w(treeWidth).border_l(1).border_color(this.dragging ? t.accent : t.border))
+            .when(open, el => el.min_w(treeWidth).when(left, el => el.border_r(1)).when(!left, el => el.border_l(1)).border_color(this.dragging ? t.accent : t.border))
             .child(searchBar())
             .child(this.query.trim() ? hits() : tree())
-            // The tree's left edge: a grip a few px wide, lit on hover.
-            .when(open && this.pinned, el => el.relative().child(div().id("files-resize").absolute().top_0().left_0().h_full().w(6).cursor_col_resize()
-              .border_l(2).border_color(this.dragging ? t.accent : "#00000000").hover(s => s.border_color(t.accent))
+            // The tree's inner edge (left, or right when mirrored): a grip a few px wide, lit on hover.
+            .when(open && this.pinned, el => el.relative().child(div().id("files-resize").absolute().top_0().when(left, el => el.right_0().border_r(2)).when(!left, el => el.left_0().border_l(2)).h_full().w(6).cursor_col_resize()
+              .border_color(this.dragging ? t.accent : "#00000000").hover(s => s.border_color(t.accent))
               .on_mouse_down("left", (e, cx) => {
                 cx.stop_propagation();
                 if (e.click_count === 2) { this.dragging = false; this.treeWidth = null; localStorage.removeItem("treeWidth"); }
                 else { this.dragging = true; this.dragSeen = false; }
                 cx.notify();
-              })))))
+              })))), v_flex().id("files-preview").w(previewWidth).h_full().min_h(0).flex_none().overflow_hidden()
+          .when(!this.dragging, el => el.transition("width", { duration: SLIDE, easing: "ease-out" })) // a drag follows the pointer
+          .when(open, el => el.child(v_flex().w(previewWidth).flex_1().min_h(0)
+            .child(this.view ? this.codeView(t) : this.markdown !== null && this.rendered ? this.markdownView() : this.code ? Editor.new(this.code).flex_1().min_h(0) : this.fileError ? div().p(12).text_color(t.dim).child(this.fileError) : div())))] : [v_flex().id("files-preview").w(previewWidth).h_full().min_h(0).flex_none().overflow_hidden()
+          .when(!this.dragging, el => el.transition("width", { duration: SLIDE, easing: "ease-out" })) // a drag follows the pointer
+          .when(open, el => el.child(v_flex().w(previewWidth).flex_1().min_h(0)
+            .child(this.view ? this.codeView(t) : this.markdown !== null && this.rendered ? this.markdownView() : this.code ? Editor.new(this.code).flex_1().min_h(0) : this.fileError ? div().p(12).text_color(t.dim).child(this.fileError) : div()))), v_flex().id("files-side").flex_1().min_w(0).h_full().min_h(0).overflow_hidden()
+          .child(v_flex().w_full().flex_1().min_h(0)
+            .when(open, el => el.min_w(treeWidth).when(left, el => el.border_r(1)).when(!left, el => el.border_l(1)).border_color(this.dragging ? t.accent : t.border))
+            .child(searchBar())
+            .child(this.query.trim() ? hits() : tree())
+            // The tree's inner edge (left, or right when mirrored): a grip a few px wide, lit on hover.
+            .when(open && this.pinned, el => el.relative().child(div().id("files-resize").absolute().top_0().when(left, el => el.right_0().border_r(2)).when(!left, el => el.left_0().border_l(2)).h_full().w(6).cursor_col_resize()
+              .border_color(this.dragging ? t.accent : "#00000000").hover(s => s.border_color(t.accent))
+              .on_mouse_down("left", (e, cx) => {
+                cx.stop_propagation();
+                if (e.click_count === 2) { this.dragging = false; this.treeWidth = null; localStorage.removeItem("treeWidth"); }
+                else { this.dragging = true; this.dragSeen = false; }
+                cx.notify();
+              }))))])
         // While dragging, a clear sheet over both sides takes the pointer: nothing under it
         // (rows, the editor, scrollbars) hovers or steals the moves, and the cursor stays.
         .when(this.dragging, el => el.child(div().id("files-drag").absolute().inset_0().cursor_col_resize()
           .on_mouse_move((e, cx) => {
             this.dragSeen = true;
             if (!e.bounds?.width || !this.width) return;
-            const wanted = Math.round(this.width * (1 - e.local_position.x / e.bounds.width));
+            const at = e.local_position.x / e.bounds.width, wanted = Math.round(this.width * (left ? at : 1 - at));
             const next = Math.max(TREE_MIN, Math.min(wanted, Math.max(TREE_MIN, this.width - PREVIEW_MIN)));
             if (next !== this.treeWidth) { this.treeWidth = next; cx.notify(); }
           })

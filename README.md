@@ -1,8 +1,9 @@
 # herdr-sapphire
 
 A [Herdr](https://herdr.dev) layout, `sapphire`, in dark and light, with the zsh prompt that goes
-with it. Purple accent, spaces with colored avatars and `[tag]` groups, Files / Changes / Graph
-panels with GitHub syntax colors (dark or light to match), Claude Code following the terminal
+with it. Purple accent, square corners, SF Mono throughout, spaces with colored avatars and
+`[tag]` groups, Files / Changes / Graph panels with GitHub syntax colors (dark or light to
+match) that dock on any side, git blame and GitHub links, Claude Code following the terminal
 background.
 
 ## Install on a new machine
@@ -15,23 +16,29 @@ git clone https://github.com/andersonleite/herdr-sapphire ~/Developer/herdr-sapp
 cd ~/Developer/herdr-sapphire && ./install.sh
 ```
 
-`install.sh` is idempotent (run it again after `git pull`). It does four things:
+`install.sh` is idempotent (run it again after `git pull`). It does five things:
 
 1. Appends **one line** to `~/.zshrc` (marked `# herdr-sapphire`): puts `bin/` on the PATH and
    sources `shell/prompt.zsh`. Nothing else in `.zshrc` is touched.
 2. Sets `"theme": "auto"` in `~/.claude/settings.json` (merged, other keys kept) so Claude Code
    follows the terminal's light/dark background.
 3. Copies `layouts/sapphire.*`, `themes/sapphire*.json`, `mods/{sapphire-spaces,sapphire-tabs,
-   sapphire-files,sapphire-changes,git-graph}` and `highlight/` into `~/.config/herdr-app`
+   sapphire-files,sapphire-changes,sapphire-chrome,sapphire-agents,sapphire-status,git-graph}`
+   and `highlight/` into `~/.config/herdr-app`
    (overwriting those names only, nothing else), runs `herdr-app check` on each mod and
    switches the window to the layout. If the switch fails, pick `sapphire` with `ctrl-shift-l`.
-4. Warns if `node`, `git` or `python3` are missing.
+4. Installs SF Mono for your user (`~/Library/Fonts`), copied from macOS's own Terminal app:
+   the layout uses it for the terminals and the interface, and other apps can't see it until
+   it's installed. Not in this repo (Apple's license). Quit and reopen Herdr (⌘Q) afterwards.
+5. Warns if `node`, `git` or `python3` are missing.
 
 Then open a new terminal (or `source ~/.zshrc`).
 
 What the mods do outside their folders, for the record: they run `git` (status, log, diff,
 worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
-`~/.config/herdr-app/highlight/highlight.mjs` to color diffs. No network access.
+`~/.config/herdr-app/highlight/highlight.mjs` to color diffs, and `open` for GitHub links. The
+only network access is `gh api` (GitHub CLI, signed in), when you pick a blame commit whose
+message doesn't name its pull request.
 
 ## Use
 
@@ -44,6 +51,21 @@ worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
   their duration on the right; `user@host` only over SSH.
 - Spaces named `[x] …`, `[xy] …` or `[xyz] …` form a group: same avatar color, tag shown on the
   avatar, tag hidden from the name.
+- Look: square corners everywhere; terminals in SF Mono 13 regular (`font`, `font_size`,
+  `font_weight` in the layout) and the interface in SF Mono too (`ui_font`). No logo or search
+  in the sidebar's top; no Settings / Add machine footer.
+- Status bar: four buttons on the left put the side panel (Files / Changes / Graph) on the
+  left, top, bottom or right (saved in the layout); the gear on the right opens Settings. The
+  panel has no width limit (the terminal keeps 240 px).
+- Files panel:
+  - **blame** (header button, remembered): who last changed each line, when and in which
+    commit, in a column left of the code (drag its edge to widen it, double-click for the
+    default). Click it: the commit's lines light, and a card offers **Open PR #n** (from the
+    message, else asked of GitHub with `gh`), **Open commit** and **Copy SHA**;
+  - the GitHub icon beside it opens the file on GitHub (tracked files of GitHub repos);
+  - double-click a name: every occurrence lights, the header counts them (again, or a click on
+    that count, clears it). Drawn files only (js/ts, json, or any file with blame on);
+  - with the panel on the left or on top, the tree docks on the preview's left.
 - Code navigation (Files panel, js/ts/jsx/tsx files), all by text (`git grep`), no parser:
   - hold ⌘ or ⌥: the row under the pointer lights;
   - ⌘-click a name: where it is defined (one hit: straight there, the line lit for a moment;
@@ -57,9 +79,12 @@ worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
 - Changes panel: click a diff line to select it, ⇧-click to extend; ⌘C copies the lines as
   code (no `+`/`-`), ⌥⌘C copies them headed by `path:start-end` in a fenced block, for pasting
   to an agent (removed lines left out, so the code matches the file at those lines); Esc clears.
+  Whole lines only: the list reports clicks per row, not drags.
   Double-click a name in the diff: every occurrence in it lights up, the header shows how
   many are here and in the whole repository, and changed files that use it get a count;
-  open one and the name stays lit. Double-click it again or Esc to clear. Whole lines only: the list reports clicks per row, not drags.
+  open one and the name stays lit. Double-click it again or Esc to clear.
+  Each changed file has an icon to open it in Files and one to open it on GitHub; drag the line
+  under the file list to resize it (double-click: automatic). No commit box.
 
 ## Layout of this repo
 
@@ -68,7 +93,8 @@ layouts/sapphire.json      the layout (theme: { light: sapphire-light, dark: sap
 layouts/sapphire.svg       its preview in Herdr's layout picker
 themes/sapphire.json       dark theme
 themes/sapphire-light.json light theme (off-white, purple accent, GitHub Light ANSI)
-mods/sapphire-*            spaces, tabs, files, changes (forks of Herdr's shipped mods)
+mods/sapphire-*            spaces, tabs, files, changes, chrome (sidebar top), agents, status
+                           (forks of Herdr's shipped mods)
 mods/git-graph             the Graph panel
 highlight/                 Shiki syntax colors (GitHub dark/light) for Files, Changes and Graph
 shell/prompt.zsh           pure zsh prompt, no dependencies
@@ -92,7 +118,7 @@ and `preview.png` first.
 
 ## Credits and license
 
-`mods/sapphire-spaces`, `sapphire-tabs`, `sapphire-files` and `sapphire-changes` started as
-copies of the mods Herdr ships (Apache 2.0); the Shiki bundles are built from
+`mods/sapphire-spaces`, `sapphire-tabs`, `sapphire-files`, `sapphire-changes`,
+`sapphire-chrome`, `sapphire-agents` and `sapphire-status` started as copies of the mods Herdr ships (Apache 2.0); the Shiki bundles are built from
 [shiki](https://github.com/shikijs/shiki) (MIT) with GitHub's `github-dark-default` /
 `github-light-default` themes. This repo is Apache 2.0 too (see `LICENSE`).

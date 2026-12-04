@@ -60,7 +60,7 @@ export class Update {
 
   render() {
     const t = theme(), latest = state().latest, close = () => closeOverlay(props().overlay);
-    const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
+    const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(0).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((st) => st.opacity(0.88)).on_click(action).child(text);
@@ -69,7 +69,7 @@ export class Update {
       .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child(`Git Graph ${latest?.tag ?? ""} is out`))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().pt(6).text_color(t.muted).child(`You have v${VERSION}. To update, ask your Herdr agent:`))
-      .child(div().mt(8).px(10).py(8).rounded(8).bg(t.background).border_1().border_color(t.border).font_family(settings().font_family ?? "JetBrains Mono").text_size(12).child(PROMPT))
+      .child(div().mt(8).px(10).py(8).rounded(0).bg(t.background).border_1().border_color(t.border).font_family(settings().font_family ?? "JetBrains Mono").text_size(12).child(PROMPT))
       .child(div().pt(14).pb(6).text_size(11.5).text_color(t.dim).child("What changed"))
       // Release notes are markdown; links open in the browser.
       .child(div().flex_1().min_h(0).text_size(12).text_color(t.muted)

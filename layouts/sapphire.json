@@ -14,7 +14,7 @@
           "id": "brand",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome"
+            "mod": "sapphire-chrome"
           },
           "size": {
             "px": 46
@@ -40,7 +40,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "agents"
+                "mod": "sapphire-agents"
               },
               "size": {
                 "weight": 1
@@ -48,23 +48,10 @@
               "min": 90
             }
           ]
-        },
-        {
-          "id": "sidebar-footer",
-          "type": "block",
-          "content": {
-            "mod": "workspace-chrome",
-            "props": {
-              "footer": true
-            }
-          },
-          "size": {
-            "px": 69
-          }
         }
       ],
       "size": {
-        "px": 268
+        "px": 178
       },
       "min": 44,
       "max": 480,
@@ -88,37 +75,8 @@
         },
         {
           "id": "work-body",
-          "type": "row",
+          "type": "column",
           "children": [
-            {
-              "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
-                  },
-                  "background": "background",
-                  "border": {
-                    "width": 1,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
-                }
-              }
-            },
             {
               "id": "panel",
               "type": "column",
@@ -153,11 +111,40 @@
                 }
               ],
               "size": {
-                "px": 368
+                "px": 1179
               },
               "min": 280,
-              "max": 900,
-              "hidden": true
+              "max": 4000
+            },
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "header": {
+                    "content": {
+                      "mod": "pane"
+                    },
+                    "reveal": "always",
+                    "height": 30,
+                    "position": "top"
+                  },
+                  "background": "background",
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "radius": 0,
+                  "gap": 8,
+                  "lone": true
+                }
+              },
+              "min": 240
             }
           ],
           "padding": 8,
@@ -167,7 +154,7 @@
           "id": "status",
           "type": "block",
           "content": {
-            "mod": "workspace-status"
+            "mod": "sapphire-status"
           },
           "size": {
             "px": 28
@@ -178,6 +165,14 @@
     }
   ],
   "background": "canvas",
+  "theme": {
+    "light": "sapphire-light",
+    "dark": "sapphire"
+  },
+  "font": "SF Mono",
+  "font_size": 13,
+  "font_weight": 400,
+  "ui_font": "SF Mono",
   "terminal_padding": [
     14,
     12
@@ -191,6 +186,5 @@
     12,
     16
   ],
-  "theme": { "light": "sapphire-light", "dark": "sapphire" },
   "preview": "layouts/sapphire.svg"
 }
