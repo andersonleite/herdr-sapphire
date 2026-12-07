@@ -4,6 +4,18 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
+// Teste: texto e linhas em cinza neutro; fundo, hover, selecionado e cores de estado
+// continuam os do tema (a lista de spaces, ao lado, tem fundo preto). Trocar `mono(theme())` por `theme()` desfaz.
+const MONO = {
+  dark: { foreground: "#e8e8e8", muted: "#a6a6a6", dim: "#7a7a7a", border: "#3a3a3d", idle: "#7a7a7a", unknown: "#5a5a5a" },
+  light: { foreground: "#1f1f1f", muted: "#5a5a5a", dim: "#8a8a8a", hover: "#e6e6e8", raised: "#e2e2e5", border: "#d8d8da", idle: "#8a8a8a", unknown: "#b0b0b0" },
+};
+const mono = (t) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(t.chrome.slice(i, i + 2), 16));
+  return Object.assign(Object.create(t), MONO[0.299 * r + 0.587 * g + 0.114 * b < 128 ? "dark" : "light"]);
+};
+
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -220,7 +232,7 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = mono(theme());
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
     const sort = sortOf();

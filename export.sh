@@ -23,7 +23,7 @@ copy layouts/sapphire.json layouts/sapphire.json
 copy layouts/sapphire.svg  layouts/sapphire.svg
 copy themes/sapphire.json       themes/sapphire.json
 copy themes/sapphire-light.json themes/sapphire-light.json
-for m in sapphire-spaces sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
+for m in sapphire-spaces sapphire-group sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
   copy "mods/$m" "mods/$m"
 done
 copy highlight highlight

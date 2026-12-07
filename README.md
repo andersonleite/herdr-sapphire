@@ -1,8 +1,8 @@
 # herdr-sapphire
 
 A [Herdr](https://herdr.dev) layout, `sapphire`, in dark and light, with the zsh prompt that goes
-with it. Purple accent, square corners, SF Mono throughout, spaces with colored avatars and
-`[tag]` groups, Files / Changes / Graph panels with GitHub syntax colors (dark or light to
+with it. Purple accent, square corners, SF Mono in the terminals and Geist in the interface, spaces in named groups
+(create, rename, delete, drag to reorder), Files / Changes / Graph panels with GitHub syntax colors (dark or light to
 match) that dock on any side, git blame and GitHub links, Claude Code following the terminal
 background.
 
@@ -22,7 +22,7 @@ cd ~/Developer/herdr-sapphire && ./install.sh
    sources `shell/prompt.zsh`. Nothing else in `.zshrc` is touched.
 2. Sets `"theme": "auto"` in `~/.claude/settings.json` (merged, other keys kept) so Claude Code
    follows the terminal's light/dark background.
-3. Copies `layouts/sapphire.*`, `themes/sapphire*.json`, `mods/{sapphire-spaces,sapphire-tabs,
+3. Copies `layouts/sapphire.*`, `themes/sapphire*.json`, `mods/{sapphire-spaces,sapphire-group,sapphire-tabs,
    sapphire-files,sapphire-changes,sapphire-chrome,sapphire-agents,sapphire-status,git-graph}`
    and `highlight/` into `~/.config/herdr-app`
    (overwriting those names only, nothing else), runs `herdr-app check` on each mod and
@@ -93,7 +93,7 @@ layouts/sapphire.json      the layout (theme: { light: sapphire-light, dark: sap
 layouts/sapphire.svg       its preview in Herdr's layout picker
 themes/sapphire.json       dark theme
 themes/sapphire-light.json light theme (off-white, purple accent, GitHub Light ANSI)
-mods/sapphire-*            spaces, tabs, files, changes, chrome (sidebar top), agents, status
+mods/sapphire-*            spaces, group (menu and name prompt for groups of spaces), tabs, files, changes, chrome (sidebar top), agents, status
                            (forks of Herdr's shipped mods)
 mods/git-graph             the Graph panel
 highlight/                 Shiki syntax colors (GitHub dark/light) for Files, Changes and Graph

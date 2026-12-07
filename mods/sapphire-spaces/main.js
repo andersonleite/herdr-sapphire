@@ -7,6 +7,18 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, settings, shared, setShared, watchFolder, window, layout } from "herdr";
 
+// Teste: texto e linhas em cinza neutro; fundo, hover, selecionado e cores de estado
+// continuam os do tema. Trocar `mono(theme())` por `theme()` desfaz.
+const MONO = {
+  dark: { foreground: "#e8e8e8", muted: "#a6a6a6", dim: "#7a7a7a", border: "#3a3a3d", idle: "#7a7a7a", unknown: "#5a5a5a" },
+  light: { foreground: "#1f1f1f", muted: "#5a5a5a", dim: "#8a8a8a", hover: "#e6e6e8", raised: "#e2e2e5", border: "#d8d8da", idle: "#8a8a8a", unknown: "#b0b0b0" },
+};
+const mono = (t) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(t.chrome.slice(i, i + 2), 16));
+  return Object.assign(Object.create(t), MONO[0.299 * r + 0.587 * g + 0.114 * b < 128 ? "dark" : "light"]);
+};
+
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -41,6 +53,8 @@ const MARKS = {
   dark: { ansi6: "#9e7afe", ansi3: "#d9beff", ansi4: "#614e93", ansi5: "#bf9bfd", ansi2: "#786d97", ansi1: "#534d67" },
   light: { ansi6: "#7c4dff", ansi3: "#b79cff", ansi4: "#4a3590", ansi5: "#9d7cf7", ansi2: "#6f62a8", ansi1: "#4b4470" },
 };
+// Teste: sem os quadrados de duas letras; os nomes alinham à esquerda. true traz de volta.
+const AVATARS = false;
 const MARK = () => MARKS[settings().dark !== false ? "dark" : "light"];
 
 // Spaces named "[x] …", "[xy] …" or "[xyz] …" form a group: they share one avatar color,
@@ -53,6 +67,30 @@ const shownName = (name) => name.replace(GROUP, "") || name;
 const onFill = (fill) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16));
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#1e1d25" : "#ffffff";
+};
+
+// Named groups of spaces, drawn as sections under a header (like the agents list's
+// Working / Idle). Shared "space.groups": { list: [{ id, name }], of: { <space id>: <group id> } }.
+// The sapphire-group mod names, renames and deletes them; a space joins one by being
+// dragged onto its header or onto a space already in it.
+const groupsNow = () => { const g = shared("space.groups"); return { list: g?.list ?? [], of: g?.of ?? {} }; };
+const groupOf = (G, id) => (G.list.some((x) => x.id === G.of[id]) ? G.of[id] : null);
+const setGroup = (space, gid) => {
+  const G = groupsNow();
+  if ((G.of[space] ?? null) === (gid ?? null)) return;
+  const of = { ...G.of };
+  if (gid) of[space] = gid; else delete of[space];
+  setShared("space.groups", { list: G.list, of });
+};
+
+// Puts group `from` where group `to` is: above it when coming from below, else under it.
+const moveGroup = (from, to) => {
+  const G = groupsNow();
+  const a = G.list.findIndex((x) => x.id === from), b = G.list.findIndex((x) => x.id === to);
+  if (a === -1 || b === -1 || a === b) return;
+  const list = [...G.list];
+  list.splice(b, 0, list.splice(a, 1)[0]);
+  setShared("space.groups", { list, of: G.of });
 };
 
 // A space speaks up only when something in it needs you.
@@ -84,6 +122,9 @@ export default class Spaces extends View {
     this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
     for (const state of Object.values(this.reconnecting)) state.busy = false;
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
+    this.gpressed = null; // the group whose header is being dragged
+    this.gover = null; // the group it is over
+    this.gfolded = new Set(JSON.parse(localStorage.getItem("groups.folded") ?? "[]"));
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // `git status` walks the whole tree, on another machine a process there:
@@ -292,6 +333,13 @@ export default class Spaces extends View {
       const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
       kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
     }
+    // Then by group: ungrouped first, each group's spaces together in the groups' order.
+    // A worktree goes with its checkout. The sort is stable, so the order inside holds.
+    const G = groupsNow();
+    const rank = new Map(G.list.map((x, n) => [x.id, n]));
+    let last = null;
+    for (const r of out) { if (!r.tree) last = groupOf(G, r.w.id); r.grp = last; }
+    out.sort((a, b) => (a.grp ? rank.get(a.grp) : -1) - (b.grp ? rank.get(b.grp) : -1));
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -325,7 +373,7 @@ export default class Spaces extends View {
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    if (!remote.length) return loading(null) && !rows.length ? [loadingRow(null)] : rows.map(draw);
+    if (!remote.length) return loading(null) && !rows.length ? [loadingRow(null)] : this.sections(rows, draw, t, collapsed, null);
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
@@ -360,8 +408,69 @@ export default class Spaces extends View {
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
       if (!collapsed && rebuilt) return [head];
-      return [head, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : empty])];
+      return [head, ...(folded ? [] : mine.length || (!m && groupsNow().list.length) ? this.sections(mine, draw, t, collapsed, m) : [loading(m) ? loadingRow(m) : empty])];
     });
+  }
+
+  // Rows cut into sections: the ungrouped ones, then a header and its spaces per group.
+  // Empty groups show on this computer only, so there is somewhere to drop the first space.
+  sections(rows, draw, t, collapsed, machine) {
+    if (collapsed) return rows.map(draw);
+    const out = rows.filter((r) => !r.grp).map(draw);
+    for (const g of groupsNow().list) {
+      const members = rows.filter((r) => r.grp === g.id);
+      if (!members.length && machine) continue;
+      const open = !this.gfolded.has(g.id);
+      out.push(this.groupHead(g, members, open, t, machine));
+      if (open) out.push(...members.map(draw));
+    }
+    return out;
+  }
+
+  // A group's header: its name, then a rule to the edge. Click folds it (folded, it says
+  // how many spaces it holds), right-click renames or deletes it, a space dropped on it
+  // joins the group, and dragging the header onto another group reorders the groups.
+  groupHead(g, members, open, t, machine) {
+    const key = `group:${g.id}`;
+    const list = groupsNow().list;
+    const at = list.findIndex((x) => x.id === g.id);
+    const from = this.gpressed === null ? -1 : list.findIndex((x) => x.id === this.gpressed);
+    const landing = from !== -1 && from !== at && this.gover === g.id;
+    return h_flex()
+      .relative()
+      .id(`group-${g.id}-${machine ?? "local"}`)
+      .px(8).pt(8).h(30).flex_none().gap(8).items_center()
+      .text_size(11).font_medium().text_color(t.dim).cursor_pointer()
+      .when(this.pressed !== null && this.over === key, (el) => el.bg(t.hover).text_color(t.foreground))
+      .when(this.gpressed === g.id && this.gover !== g.id, (el) => el.opacity(0.5))
+      .when(landing, (el) => el.child(div().absolute().left(0).right(0).h(2).bg(t.accent)
+        .when(from < at, (line) => line.bottom(0))
+        .when(from > at, (line) => line.top(0))))
+      .on_click((_e, cx) => {
+        open ? this.gfolded.add(g.id) : this.gfolded.delete(g.id);
+        localStorage.setItem("groups.folded", JSON.stringify([...this.gfolded]));
+        cx.notify();
+      })
+      .on_mouse_down("left", () => { this.gpressed = g.id; this.gover = g.id; })
+      .on_mouse_down("right", () => openOverlay({ mod: "sapphire-group", kind: "popup", width: 190, height: 80, props: { mode: "menu", group: g.id } }))
+      .on_mouse_move((_e, cx) => {
+        if (this.gpressed !== null && this.gover !== g.id) { this.gover = g.id; cx.notify(); }
+        if (this.pressed !== null && this.over !== key) { this.over = key; cx.notify(); }
+      })
+      .on_mouse_up("left", (_e, cx) => {
+        if (this.gpressed !== null && this.gover === g.id) moveGroup(this.gpressed, g.id);
+        if (this.pressed !== null && this.over === key) setGroup(this.pressed, g.id);
+        this.pressed = null;
+        this.over = null;
+        this.gpressed = null;
+        this.gover = null;
+        cx.notify();
+      })
+      .child(div().flex_none().max_w(150).truncate().child(g.name))
+      .child(div().flex_1().h(1).bg(t.border))
+      .when(!open, (el) => el
+        .child(div().flex_none().child(String(members.filter((r) => !r.tree).length)))
+        .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none()));
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -386,7 +495,7 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t) {
+  row({ w, i, g, tree, grp }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
@@ -397,6 +506,8 @@ export default class Spaces extends View {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
+      // Inside a group: stepped in from the group's name.
+      .when(Boolean(grp), (el) => el.pl(20))
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
@@ -414,6 +525,10 @@ export default class Spaces extends View {
         this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
+        if (this.gpressed !== null) {
+          if (grp && this.gover !== grp) { this.gover = grp; cx.notify(); }
+          return;
+        }
         const source = spaces().find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
         if (this.pressed !== null && this.over !== over) {
@@ -422,11 +537,19 @@ export default class Spaces extends View {
         }
       })
       .on_mouse_up("left", (_e, cx) => {
+        if (this.gpressed !== null) {
+          if (grp && this.gover === grp) moveGroup(this.gpressed, grp);
+          this.gpressed = null;
+          this.gover = null;
+          cx.notify();
+          return;
+        }
         const from = this.pressed;
         const over = this.over;
         this.pressed = null;
         this.over = null;
         if (from !== null && over === w.id && from !== w.id) {
+          setGroup(from, grp ?? null);
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) run("space.select", { id: w.id });
@@ -437,8 +560,8 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
-          .when(!tree, el => el.child(div().size(18).flex_none().rounded(0).bg(fill).flex().items_center().justify_center()
+          .when(Boolean(tree), el => el.pl(AVATARS ? 22 : 10).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
+          .when(!tree && AVATARS, el => el.child(div().size(18).flex_none().rounded(0).bg(fill).flex().items_center().justify_center()
             .when(Boolean(tag), el => el.child(div().text_size(tag.length > 2 ? 7 : tag.length > 1 ? 8.5 : 10).font_semibold().text_color(onFill(fill, t)).child(tag)))))
           .child(div().flex_shrink(0).max_w(150).truncate().text_size(12).text_color(t.foreground).child(shownName(w.name)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
@@ -460,7 +583,7 @@ export default class Spaces extends View {
   }
 
   render() {
-    const t = theme();
+    const t = mono(theme());
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
@@ -480,13 +603,38 @@ export default class Spaces extends View {
       if (tag && kept[p.id]) groups[tag] ??= kept[p.id];
     }
     if (changed) setShared("space.colors", kept);
+    // First run: the "[xy] name" tags become groups named after the tag.
+    if (shared("space.groups") == null) {
+      const seed = { list: [], of: {} };
+      for (const p of sp) {
+        const tag = group(p.name);
+        if (!tag) continue;
+        const id = `g-${tag.toLowerCase()}`;
+        if (!seed.list.some((x) => x.id === id)) seed.list.push({ id, name: tag });
+        seed.of[p.id] = id;
+      }
+      setShared("space.groups", seed);
+    }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
+      .child(h_flex().id("spaces-title").h(31).pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
+        // A space dropped on the title leaves its group.
+        .when(this.pressed !== null && this.over === "group:", (el) => el.bg(t.hover))
+        .on_mouse_move((_e, cx) => { if (this.pressed !== null && this.over !== "group:") { this.over = "group:"; cx.notify(); } })
+        .on_mouse_up("left", (_e, cx) => {
+          if (this.pressed !== null && this.over === "group:") setGroup(this.pressed, null);
+          this.pressed = null;
+          this.over = null;
+          cx.notify();
+        })
         .when(!collapsed, el => el.child("Spaces"))
+        .child(div().flex_1())
+        .when(!collapsed, el => el.child(div().id("group-new").size(26).flex_none().flex().items_center().justify_center().rounded(0).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("New group")
+          .on_click(() => openOverlay({ mod: "sapphire-group", kind: "dialog", width: 380, height: 210, props: { mode: "name" } })).child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(0).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
+        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.gpressed = null; this.gover = null; cx.notify(); })
         .children(this.grouped(t, collapsed)));
   }
 }

@@ -51,7 +51,7 @@ else
   mkdir -p "$HERDR/layouts" "$HERDR/themes" "$HERDR/mods"
   cp "$REPO/layouts/sapphire.json" "$REPO/layouts/sapphire.svg" "$HERDR/layouts/"
   cp "$REPO/themes/sapphire.json" "$REPO/themes/sapphire-light.json" "$HERDR/themes/"
-  for m in sapphire-spaces sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
+  for m in sapphire-spaces sapphire-group sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
     rm -rf "$HERDR/mods/$m"
     cp -R "$REPO/mods/$m" "$HERDR/mods/$m"
   done
@@ -59,7 +59,7 @@ else
   cp -R "$REPO/highlight" "$HERDR/highlight"
   echo "herdr: layout sapphire copiado para $HERDR"
   if command -v herdr-app >/dev/null 2>&1 && [ -z "${HERDR_APP_HOME:-}" ]; then
-    for m in sapphire-spaces sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
+    for m in sapphire-spaces sapphire-group sapphire-tabs sapphire-files sapphire-changes sapphire-chrome sapphire-agents sapphire-status git-graph; do
       (cd "$HERDR" && herdr-app check "mods/$m") || echo "aviso: herdr-app check falhou em $m"
     done
     herdr-app do layout.switch '{"name":"sapphire"}' >/dev/null 2>&1 \
