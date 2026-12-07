@@ -615,6 +615,8 @@ export default class Spaces extends View {
       }
       setShared("space.groups", seed);
     }
+    // On the rail: nothing (the agents list takes the column).
+    if (collapsed) return v_flex().size_full().bg(t.chrome);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().id("spaces-title").h(31).pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
         // A space dropped on the title leaves its group.

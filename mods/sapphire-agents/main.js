@@ -25,6 +25,10 @@ function find(node, id) {
   return null;
 }
 
+// The collapsed sidebar: as narrow as a column of status dots. On macOS the window
+// buttons then reach over the tab bar, which makes room for them.
+const RAIL = 32;
+
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
@@ -34,7 +38,7 @@ function toggleSidebar() {
   if (!narrow()) setShared("sidebar.width", width);
   // Mods edited before the rail went by width still read the flag.
   setShared("sidebar.collapsed", !narrow());
-  run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
+  run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : RAIL });
 }
 
 // Drops what an agent puts before its title: a status glyph or spinner and the separator
@@ -235,6 +239,13 @@ export default class Agents extends View {
     const t = mono(theme());
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
+    // On the rail the spaces list is put away, so the agents' marks start at the top;
+    // it comes back with the sidebar, whichever way it was widened.
+    const spacesBlock = find(layout(), "spaces");
+    if (spacesBlock && Boolean(spacesBlock.hidden) !== collapsed && this.spacesHidden !== collapsed) {
+      this.spacesHidden = collapsed;
+      run(collapsed ? "layout.hide" : "layout.show", { id: "spaces" });
+    } else if (spacesBlock && Boolean(spacesBlock.hidden) === collapsed) this.spacesHidden = null;
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -326,11 +337,11 @@ export default class Agents extends View {
           .rounded(0)
           .flex_none()
           .items_center()
-          .gap(4)
+          .justify_center()
           .when(a.focused, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
-          .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
+          // On the rail: the status mark alone.
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
       }
       const when = this.since(a);

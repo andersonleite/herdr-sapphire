@@ -55,9 +55,11 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
-      return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(0).items_center().flex_none().text_size(12.8)
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+      // The tab shown: no box, a line in the accent color under it, on the bar's bottom edge.
+      return h_flex().relative().id(`tab-${c.id}`).h_full().px(10).gap(7).rounded(0).items_center().flex_none().text_size(12.8)
+        .text_color(c.active ? t.foreground : t.muted)
+        .hover(s => s.text_color(t.foreground))
+        .when(c.active, el => el.child(div().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;

@@ -8,9 +8,9 @@
     "#6f6a84", "#f7929b", "#9af0d8", "#f5d7a8", "#8fb6f7", "#d0b8ff", "#a3e3f2", "#fffdff"
   ],
   "colors": {
-    "canvas": "#343439",
-    "chrome": "#252528",
-    "surface": "#252528",
+    "canvas": "#11141b",
+    "chrome": "#11141b",
+    "surface": "#11141b",
     "popover": "#2a2833",
     "raised": "#37363c",
     "hover": "#302e3a",
