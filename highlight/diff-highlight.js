@@ -1,12 +1,12 @@
 // GitHub's colors for diff rows (github-dark-default or github-light-default, by the
-// appearance now: settings().dark). JSON is colored here; JavaScript and TypeScript go
+// appearance now: settings().dark). JSON is colored here; JavaScript, TypeScript and YAML go
 // through Shiki in a separate program (~/.config/herdr-app/highlight/highlight.mjs, run
 // with node), because the mods' JavaScript runtime is small and shared, and Shiki inside
 // it ran the window out of memory. Kept identical in mods/sapphire-changes and
 // mods/git-graph (a mod can't import from another mod's folder).
 import { exec, appHome, settings } from "herdr";
 
-const SHIKI = { js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx" };
+const SHIKI = { js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx", yaml: "yaml", yml: "yaml" };
 const JSON_EXT = new Set(["json", "jsonc"]);
 const JSON_SYNTAX = {
   dark: { key: "#7ee787", string: "#a5d6ff", literal: "#79c0ff", comment: "#8b949e", text: "#e6edf3" },

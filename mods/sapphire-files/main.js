@@ -39,12 +39,12 @@ const isDark = () => settings().dark !== false;
 const syntax = () => GITHUB_SYNTAX[isDark() ? "dark" : "light"];
 // JSON and the JavaScript family are drawn here instead of in the editor, one row per line,
 // only the visible ones built. JSON: the editor colors a key like any other string, and
-// GitHub doesn't (keys green, values blue). JS/TS/JSX/TSX: the editor has no TypeScript
+// GitHub doesn't (keys green, values blue). JS/TS/JSX/TSX and YAML: the editor has no TypeScript
 // grammar and no color for tags, so Shiki tokenizes them with GitHub's own grammars and
 // theme — in a separate program (highlight/highlight.mjs, run with node), as Changes and
 // Graph do: the mods' runtime is small and shared, and Shiki inside it ran the window out
 // of memory. The file shows plain at once and colors when the program answers (~0.5 s).
-const SHIKI = { js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx" };
+const SHIKI = { js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx", yaml: "yaml", yml: "yaml" };
 const SHIKI_MAX = 200000; // characters; bigger files stay in the editor
 const COLOR_WAIT = 1500; // ms the panel waits for a file's colors before showing it plain
 const JSON_SYNTAX = {

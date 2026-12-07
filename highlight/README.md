@@ -5,7 +5,7 @@ Syntax colors (GitHub's dark theme, via Shiki) for Anderson's Herdr mods. Not sh
 - `highlight.mjs`: a program the mods run with `node` (`exec("node", [path, request])`) to color
   diff lines out of process. The mods' JavaScript runtime is small and shared by every mod;
   Shiki inside it ran the window out of memory.
-- `shiki.mjs`: the Shiki bundle it imports. `shiki.entry.mjs` is its source and rebuild command.
+- `shiki.mjs`: the Shiki bundle it imports (JavaScript, TypeScript, JSX, TSX and YAML). `shiki.entry.mjs` is its source and rebuild command.
 - `diff-highlight.js`: the mod-side module (JSON colored in the mod, the rest through
   `highlight.mjs`). The copies in `mods/sapphire-changes/` and `mods/git-graph/` must stay
   identical to this one: a mod can't import from outside its folder.
