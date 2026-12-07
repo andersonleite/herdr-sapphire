@@ -1,5 +1,5 @@
 {
-  "background": "#1e1d25",
+  "background": "#000000",
   "foreground": "#d6d3e2",
   "selection": "#4a3f73",
   "cursor": "#bf9bfd",
@@ -8,9 +8,9 @@
     "#6f6a84", "#f7929b", "#9af0d8", "#f5d7a8", "#8fb6f7", "#d0b8ff", "#a3e3f2", "#fffdff"
   ],
   "colors": {
-    "canvas": "#3f3f49",
-    "chrome": "#222129",
-    "surface": "#222129",
+    "canvas": "#343439",
+    "chrome": "#252528",
+    "surface": "#252528",
     "popover": "#2a2833",
     "raised": "#37363c",
     "hover": "#302e3a",
