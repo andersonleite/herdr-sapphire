@@ -46,8 +46,9 @@ message doesn't name its pull request.
   Herdr window live (writes `appearance` in `~/.config/herdr-app/settings.json`). UI, the code
   panels and the terminals with Claude Code follow. Claude Code sessions that were already open
   before `install.sh` need `/theme` → auto once.
-- Prompt: folder, git branch, `●` staged `✚` unstaged `?` untracked `⇡n ⇣n` ahead/behind, green
-  when clean, yellow when dirty; `❯` red after a failed command; commands longer than 5 s show
+- Prompt: folder, git branch, `●` staged `✚` unstaged `?` untracked `⇡n ⇣n` ahead/behind, ANSI green
+  when clean, ANSI yellow when dirty (in the dark theme those are a grey-lilac and a light purple:
+  its palette has no green, blue, yellow or cyan, only greys, purples and red); `❯` red after a failed command; commands longer than 5 s show
   their duration on the right; `user@host` only over SSH.
 - Spaces named `[x] …`, `[xy] …` or `[xyz] …` form a group: same avatar color, tag shown on the
   avatar, tag hidden from the name.
@@ -91,7 +92,7 @@ message doesn't name its pull request.
 ```
 layouts/sapphire.json      the layout (theme: { light: sapphire-light, dark: sapphire })
 layouts/sapphire.svg       its preview in Herdr's layout picker
-themes/sapphire.json       dark theme
+themes/sapphire.json       dark theme (greys and purples only; red kept for errors)
 themes/sapphire-light.json light theme (off-white, purple accent, GitHub Light ANSI)
 mods/sapphire-*            spaces, group (menu and name prompt for groups of spaces), tabs, files, changes, chrome (sidebar top), agents, status
                            (forks of Herdr's shipped mods)
