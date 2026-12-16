@@ -37,7 +37,7 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-const rowHeight = ({ tree }) => (tree ? 28 : 30);
+const rowHeight = ({ tree }) => (tree ? 32 : 34);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
@@ -505,9 +505,9 @@ export default class Spaces extends View {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .px(10)
       // Inside a group: stepped in from the group's name.
-      .when(Boolean(grp), (el) => el.pl(20))
+      .when(Boolean(grp), (el) => el.pl(22))
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
@@ -563,7 +563,7 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(AVATARS ? 22 : 10).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           .when(!tree && AVATARS, el => el.child(div().size(18).flex_none().rounded(0).bg(fill).flex().items_center().justify_center()
             .when(Boolean(tag), el => el.child(div().text_size(tag.length > 2 ? 7 : tag.length > 1 ? 8.5 : 10).font_semibold().text_color(onFill(fill, t)).child(tag)))))
-          .child(div().flex_shrink(0).max_w(150).truncate().text_size(12).text_color(t.foreground).child(shownName(w.name)))
+          .child(div().flex_shrink(0).max_w(150).truncate().text_size(13).text_color(t.foreground).child(shownName(w.name)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
@@ -618,7 +618,7 @@ export default class Spaces extends View {
     // On the rail: nothing (the agents list takes the column).
     if (collapsed) return v_flex().size_full().bg(t.chrome);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().id("spaces-title").h(31).pl(16).pr(10).items_center().text_size(11.5).text_color(t.dim)
+      .child(h_flex().id("spaces-title").h(44).pl(18).pr(10).items_center().text_size(11).text_color(t.dim)
         // A space dropped on the title leaves its group.
         .when(this.pressed !== null && this.over === "group:", (el) => el.bg(t.hover))
         .on_mouse_move((_e, cx) => { if (this.pressed !== null && this.over !== "group:") { this.over = "group:"; cx.notify(); } })
@@ -628,7 +628,7 @@ export default class Spaces extends View {
           this.over = null;
           cx.notify();
         })
-        .when(!collapsed, el => el.child("Spaces"))
+        .when(!collapsed, el => el.child("SPACES"))
         .child(div().flex_1())
         .when(!collapsed, el => el.child(div().id("group-new").size(26).flex_none().flex().items_center().justify_center().rounded(0).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip("New group")

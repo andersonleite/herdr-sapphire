@@ -9,6 +9,9 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
 import { index, search } from "./fuzzy.js";
 import { definitions, occurrences, SKIP } from "./definitions.js";
 
+// Abre uma URL no navegador: `open` no macOS, `xdg-open` no Linux.
+const openUrl = (url) => exec("sh", ["-c", 'if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else open "$1"; fi', "sh", url]).catch(() => null);
+
 function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
@@ -633,7 +636,7 @@ export default class Files extends View {
 
   // The picked commit: what, who, when, and its links.
   commitCard(t) {
-    const c = this.commit, open = url => exec("open", [url]).catch(() => null);
+    const c = this.commit, open = openUrl;
     const button = (id, label, f, strong) => h_flex().id(id).h(24).px(8).flex_none().items_center().cursor_pointer()
       .bg(strong ? t.accent : t.hover).text_color(strong ? t.accent_foreground : t.foreground).hover(s => s.opacity(0.85))
       .on_click((_e, cx) => { cx.stop_propagation(); f(cx); }).child(label);
@@ -911,7 +914,7 @@ export default class Files extends View {
           .on_click((_e, cx) => this.toggleBlame(cx)).child("blame")))
         .when(open && Boolean(this.githubUrl), el => el.child(h_flex().id("files-github").size(24).flex_none().items_center().justify_center().cursor_pointer()
           .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Open on GitHub")
-          .on_click(() => exec("open", [this.githubUrl]).catch(() => null))
+          .on_click(() => openUrl(this.githubUrl))
           .child(svg("mods/sapphire-files/github.svg").size(15))))
         .when(open, el => el.child(h_flex().id("files-tree-toggle").size(24).flex_none().items_center().justify_center().rounded(0).cursor_pointer()
           .when(this.pinned, el => el.bg(t.selected)).hover(s => s.bg(t.hover))

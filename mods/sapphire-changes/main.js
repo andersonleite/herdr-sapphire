@@ -9,6 +9,9 @@ function github(url) {
 }
 import { colorize } from "./diff-highlight.js";
 
+// Abre uma URL no navegador: `open` no macOS, `xdg-open` no Linux.
+const openUrl = (url) => exec("sh", ["-c", 'if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else open "$1"; fi', "sh", url]).catch(() => null);
+
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
@@ -363,7 +366,7 @@ export default class Changes extends View {
           // Fixed slots, so the icons and the counts line up from row to row whatever a row has.
           .child(h_flex().flex_none().items_center().gap(2)
             .child(f.status !== "D" ? this.rowIcon(`change-files-${f.path}`, "file", "Open in Files", t, (cx) => this.openInFiles(f.path, cx)) : div().w(18).flex_none())
-            .when(Boolean(this.remote), (e) => e.child(f.status !== "A" ? this.rowIcon(`change-gh-${f.path}`, "github", "Open on GitHub", t, () => exec("open", [`${this.remote}/blob/${this.remoteRef}/${f.path.split("/").map(encodeURIComponent).join("/")}`]).catch(() => null)) : div().w(18).flex_none()))
+            .when(Boolean(this.remote), (e) => e.child(f.status !== "A" ? this.rowIcon(`change-gh-${f.path}`, "github", "Open on GitHub", t, () => openUrl(`${this.remote}/blob/${this.remoteRef}/${f.path.split("/").map(encodeURIComponent).join("/")}`)) : div().w(18).flex_none()))
             .child(div().w(30).flex_none().text_right().text_size(11).text_color(t.ansi2).child(f.add > 0 ? `+${f.add}` : ""))
             .child(div().w(30).flex_none().text_right().text_size(11).text_color(t.ansi1).child(f.del > 0 ? `−${f.del}` : "")));
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))

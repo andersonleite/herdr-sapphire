@@ -1,7 +1,7 @@
 # herdr-sapphire
 
 A [Herdr](https://herdr.dev) layout, `sapphire`, in dark and light, with the zsh prompt that goes
-with it. Purple accent, square corners, SF Mono in the terminals and Geist in the interface, spaces in named groups
+with it. Black and white with a purple accent, square corners, JetBrains Mono in the terminals and the interface, spaces in named groups
 (create, rename, delete, drag to reorder), Files / Changes / Graph panels with GitHub syntax colors (dark or light to
 match) that dock on any side, git blame and GitHub links, Claude Code following the terminal
 background.
@@ -28,15 +28,15 @@ cd ~/Developer/herdr-sapphire && ./install.sh
    (overwriting those names only, nothing else), runs `herdr-app check` on each mod and
    switches the window to the layout. If the switch fails, pick `sapphire` with `ctrl-shift-l`.
 4. Installs SF Mono for your user (`~/Library/Fonts`), copied from macOS's own Terminal app:
-   the layout uses it for the terminals and the interface, and other apps can't see it until
-   it's installed. Not in this repo (Apple's license). Quit and reopen Herdr (⌘Q) afterwards.
+   the layout itself now uses JetBrains Mono (shipped with Herdr), so this is only for
+   other apps, which can't see SF Mono until it's installed. Not in this repo (Apple's license). Quit and reopen Herdr (⌘Q) afterwards.
 5. Warns if `node`, `git` or `python3` are missing.
 
 Then open a new terminal (or `source ~/.zshrc`).
 
 What the mods do outside their folders, for the record: they run `git` (status, log, diff,
 worktrees) in the spaces' repos, `sh -c` for a few git pipelines, and `node` on
-`~/.config/herdr-app/highlight/highlight.mjs` to color diffs, and `open` for GitHub links. The
+`~/.config/herdr-app/highlight/highlight.mjs` to color diffs, and `open` (`xdg-open` on Linux) for GitHub links. The
 only network access is `gh api` (GitHub CLI, signed in), when you pick a blame commit whose
 message doesn't name its pull request.
 
@@ -47,13 +47,14 @@ message doesn't name its pull request.
   panels and the terminals with Claude Code follow. Claude Code sessions that were already open
   before `install.sh` need `/theme` → auto once.
 - Prompt: folder, git branch, `●` staged `✚` unstaged `?` untracked `⇡n ⇣n` ahead/behind, ANSI green
-  when clean, ANSI yellow when dirty (in the dark theme those are a grey-lilac and a light purple:
+  when clean, ANSI yellow when dirty (in the dark theme those are a grey and a light purple:
   its palette has no green, blue, yellow or cyan, only greys, purples and red); `❯` red after a failed command; commands longer than 5 s show
   their duration on the right; `user@host` only over SSH.
 - Spaces named `[x] …`, `[xy] …` or `[xyz] …` form a group: same avatar color, tag shown on the
   avatar, tag hidden from the name.
-- Look: square corners everywhere; terminals in SF Mono 13 regular (`font`, `font_size`,
-  `font_weight` in the layout) and the interface in SF Mono too (`ui_font`). No logo or search
+- Look: square corners everywhere; terminals in JetBrains Mono 13 regular (`font`, `font_size`,
+  `font_weight` in the layout) and the interface in JetBrains Mono too (`ui_font`); the dark
+  theme is pure black with neutral greys, purple only for the active tab, cursor and agent states. No logo or search
   in the sidebar's top; no Settings / Add machine footer.
 - Status bar: four buttons on the left put the side panel (Files / Changes / Graph) on the
   left, top, bottom or right (saved in the layout); the gear on the right opens Settings. The
@@ -92,7 +93,7 @@ message doesn't name its pull request.
 ```
 layouts/sapphire.json      the layout (theme: { light: sapphire-light, dark: sapphire })
 layouts/sapphire.svg       its preview in Herdr's layout picker
-themes/sapphire.json       dark theme (greys and purples only; red kept for errors)
+themes/sapphire.json       dark theme (black, neutral greys and purples; red kept for errors)
 themes/sapphire-light.json light theme (off-white, purple accent, GitHub Light ANSI)
 mods/sapphire-*            spaces, group (menu and name prompt for groups of spaces), tabs, files, changes, chrome (sidebar top), agents, status
                            (forks of Herdr's shipped mods)

@@ -17,7 +17,7 @@
             "mod": "sapphire-chrome"
           },
           "size": {
-            "px": 46
+            "px": 48
           },
           "window_drag": true
         },
@@ -51,7 +51,7 @@
         }
       ],
       "size": {
-        "px": 178
+        "px": 216
       },
       "min": 32,
       "max": 480,
@@ -69,7 +69,7 @@
             "mod": "sapphire-tabs"
           },
           "size": {
-            "px": 42
+            "px": 46
           },
           "window_drag": true
         },
@@ -127,7 +127,7 @@
                       "mod": "pane"
                     },
                     "reveal": "always",
-                    "height": 30,
+                    "height": 34,
                     "position": "top"
                   },
                   "background": "background",
@@ -137,7 +137,7 @@
                   },
                   "focus": {
                     "width": 1,
-                    "color": "accent"
+                    "color": "#8d8d8d"
                   },
                   "radius": 0,
                   "gap": 8,
@@ -157,7 +157,7 @@
             "mod": "sapphire-status"
           },
           "size": {
-            "px": 28
+            "px": 32
           }
         }
       ],
@@ -169,13 +169,13 @@
     "light": "sapphire-light",
     "dark": "sapphire"
   },
-  "font": "SF Mono",
+  "font": "JetBrains Mono",
   "font_size": 13,
   "font_weight": 400,
-  "ui_font": "Geist",
+  "ui_font": "JetBrains Mono",
   "terminal_padding": [
-    14,
-    12
+    18,
+    16
   ],
   "divider": {
     "width": 1,
