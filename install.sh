@@ -68,18 +68,8 @@ else
   fi
 fi
 
-# 4. Fonte: o layout usa SF Mono (terminal e interface). Ela vem dentro do Terminal do
-#    macOS, escondida dos outros apps; copiada para ~/Library/Fonts, o Herdr a encontra.
-#    Não vai no repo (licença da Apple); vem da própria máquina. Reabrir o Herdr depois.
-SF="/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts"
-if ls "$HOME/Library/Fonts"/SF-Mono-Regular.otf >/dev/null 2>&1; then
-  echo "fonte: SF Mono já instalada"
-elif ls "$SF"/SF-Mono-*.otf >/dev/null 2>&1; then
-  mkdir -p "$HOME/Library/Fonts" && cp "$SF"/SF-Mono-*.otf "$HOME/Library/Fonts/"
-  echo "fonte: SF Mono instalada; feche e abra o Herdr (⌘Q) para usar"
-else
-  echo "aviso: SF Mono não encontrada; o Herdr usa JetBrains Mono no lugar"
-fi
+# 4. Fonte: o layout usa JetBrains Mono (terminal e interface), que já vem com o Herdr.
+#    Nada a instalar.
 
 # 5. O que o layout precisa para rodar.
 for p in node git python3; do
