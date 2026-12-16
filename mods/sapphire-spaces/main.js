@@ -38,6 +38,9 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 const rowHeight = ({ tree }) => (tree ? 32 : 34);
+// A group's icon, like the places in the Files sidebar. Its spaces line up under its name.
+const GROUP_ICON = "mods/sapphire-spaces/icons/folder.svg";
+const UNDER_ICON = 38; // row padding (10) + icon (16) + gap (12)
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
@@ -427,7 +430,7 @@ export default class Spaces extends View {
     return out;
   }
 
-  // A group's header: its name, then a rule to the edge. Click folds it (folded, it says
+  // A group's header: a folder icon and its name, like a place in the Files sidebar. Click folds it (folded, it says
   // how many spaces it holds), right-click renames or deletes it, a space dropped on it
   // joins the group, and dragging the header onto another group reorders the groups.
   groupHead(g, members, open, t, machine) {
@@ -439,8 +442,9 @@ export default class Spaces extends View {
     return h_flex()
       .relative()
       .id(`group-${g.id}-${machine ?? "local"}`)
-      .px(8).pt(8).h(30).flex_none().gap(8).items_center()
-      .text_size(11).font_medium().text_color(t.dim).cursor_pointer()
+      .px(10).mt(6).h(36).flex_none().gap(12).items_center()
+      .text_size(13).text_color(t.foreground).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
       .when(this.pressed !== null && this.over === key, (el) => el.bg(t.hover).text_color(t.foreground))
       .when(this.gpressed === g.id && this.gover !== g.id, (el) => el.opacity(0.5))
       .when(landing, (el) => el.child(div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -466,11 +470,11 @@ export default class Spaces extends View {
         this.gover = null;
         cx.notify();
       })
-      .child(div().flex_none().max_w(150).truncate().child(g.name))
-      .child(div().flex_1().h(1).bg(t.border))
+      .child(svg(GROUP_ICON).size(16).flex_none())
+      .child(div().flex_1().min_w(0).truncate().child(g.name))
       .when(!open, (el) => el
-        .child(div().flex_none().child(String(members.filter((r) => !r.tree).length)))
-        .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none()));
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(String(members.filter((r) => !r.tree).length)))
+        .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -506,8 +510,8 @@ export default class Spaces extends View {
       .relative()
       .id(`space-${w.id}`)
       .px(10)
-      // Inside a group: stepped in from the group's name.
-      .when(Boolean(grp), (el) => el.pl(22))
+      // Inside a group: under the group's name, past its icon.
+      .when(Boolean(grp), (el) => el.pl(UNDER_ICON))
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
@@ -560,10 +564,10 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(AVATARS ? 22 : 10).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(AVATARS ? 22 : 10).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree && AVATARS, el => el.child(div().size(18).flex_none().rounded(0).bg(fill).flex().items_center().justify_center()
             .when(Boolean(tag), el => el.child(div().text_size(tag.length > 2 ? 7 : tag.length > 1 ? 8.5 : 10).font_semibold().text_color(onFill(fill, t)).child(tag)))))
-          .child(div().flex_shrink(0).max_w(150).truncate().text_size(13).text_color(t.foreground).child(shownName(w.name)))
+          .child(div().flex_shrink(0).max_w(150).truncate().text_size(13).text_color(grp && !on ? t.muted : t.foreground).child(shownName(w.name)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
