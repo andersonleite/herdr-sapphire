@@ -323,7 +323,7 @@ export default class Changes extends View {
   diffRow({ kind, number, text, runs }, t, picked) {
     if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
     const parts = (runs ?? [{ text, color: t.foreground }]).flatMap((run) => this.pieces(run.text).map((p) => ({ ...p, text: p.text.replace(/\t/g, TAB_TEXT), color: run.color })));
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18")).when(picked, (e) => e.bg(t.selected))
+    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "26")).when(kind === "-", (e) => e.bg(t.ansi1 + "26")).when(picked, (e) => e.bg(t.selected))
       .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(parts.map((p) =>
         div().flex_none().text_color(p.lit ? t.accent_foreground : p.color).when(p.lit, (e) => e.bg(t.accent).rounded(0)).child(p.text))));
@@ -341,8 +341,8 @@ export default class Changes extends View {
       .on_size_change((size, cx) => { const h = Math.round(size.height / (settings().zoom || 1)); if (h !== this.height) { this.height = h; cx.notify(); } }).bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
-        // ⌥C types "ç" on a Mac keyboard, so ⌥⌘C can arrive as either key.
-        else if (!this.typing && e.modifiers.platform && this.sel && (e.key === "c" || e.key === "ç" || /(^|-)[cç]$/i.test(e.keystroke ?? ""))) {
+        // ⌥C types "ç" on a Mac keyboard, so ⌥⌘C can arrive as either key. On Linux ⌘C comes as Ctrl(+Shift)+C.
+        else if (!this.typing && (e.modifiers.platform || e.modifiers.control) && this.sel && (e.key === "c" || e.key === "ç" || /(^|-)[cç]$/i.test(e.keystroke ?? ""))) {
           this.copy(e.modifiers.alt, cx); cx.stop_propagation();
         }
         else if (!this.typing && e.key === "escape" && (this.sel || this.word)) { this.sel = null; this.word = this.wordRe = this.wordFiles = this.wordTotal = null; cx.stop_propagation(); cx.notify(); }

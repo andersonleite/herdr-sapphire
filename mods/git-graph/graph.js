@@ -7,7 +7,7 @@ import { spaces, panes, focused, exec, watchFolder, readTextFile, theme, setting
 import { layoutLanes } from "./lanes.js";
 import { READ, STATUS, UNCOMMITTED, LABEL, logArgs, parseLog, parseStatus, withUncommitted, labelsOf, hitLabel,
   menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows } from "./git.js";
-import { perform, openDialog, showChanges } from "./act.js";
+import { perform, openDialog, showChanges, openUrl } from "./act.js";
 import { icon } from "./menu.js";
 import { available, check, openUpdate, newer } from "./update.js";
 import { depthOf, unsearched, findArgs, parseFound, REPO_STATUS, LATEST_TAG, FETCH, REMOTES, fetchable, parseRepoStatus, parseRemotes, webUrl, syncOf } from "./repos.js";
@@ -78,7 +78,7 @@ const folderState = () => ({
   state: "loading", root: null, on: null, cwd: null, error: null,
   workspace: null, statuses: new Map(), opened: null, skipped: false,
   base: [], commits: [], rows: [], lanes: 1, labels: new Map(), index: new Map(), hasMore: false, limit: PAGE, files: [], ctx: null,
-  head: null, current: null, branches: [], remoteNames: [], signature: null, scope: null, moreAsked: null,
+  head: null, current: null, branches: [], remoteNames: [], web: null, signature: null, scope: null, moreAsked: null,
   selected: null, details: null, diff: null,
 });
 
@@ -86,11 +86,12 @@ const folderState = () => ({
 // answers from any subfolder, and status names paths from the repository root.
 async function readFolder(cwd, on, { all, remotes, limit }) {
   const git = (args) => exec("git", [...READ, ...args], { cwd, on });
-  const [top, log, head, current, branches, remoteNames, status] = await Promise.all([
+  const [top, log, head, current, branches, remoteNames, status, urls] = await Promise.all([
     // One commit past the page says whether there are more, as Git Graph asks.
     exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), git(logArgs({ all, remotes, limit: limit + 1 })),
     git(["rev-parse", "--verify", "-q", "HEAD"]), git(["symbolic-ref", "-q", "--short", "HEAD"]),
-    git(["for-each-ref", "--format=%(refname)", "refs/heads"]), git(["remote"]), git(STATUS)]);
+    git(["for-each-ref", "--format=%(refname)", "refs/heads"]), git(["remote"]), git(STATUS),
+    exec("git", REMOTES, { cwd, on }).then((o) => parseRemotes(o.stdout)).catch(() => [])]);
   if (top.code !== 0) return { state: "norepo", cwd, on };
   // A log that fails without a HEAD is a repository with no commits yet.
   if (log.code !== 0 && head.code === 0) throw new Error(log.stderr.trim());
@@ -100,6 +101,8 @@ async function readFolder(cwd, on, { all, remotes, limit }) {
     head: head.code === 0 ? head.stdout.trim() : null, current: current.code === 0 ? current.stdout.trim() : null,
     branches: branches.stdout.split("\n").filter(Boolean).map((r) => r.replace(/^refs\/heads\//, "")),
     remoteNames: remoteNames.stdout.split("\n").filter(Boolean),
+    // The repository's page in the browser (origin's, else the first remote's), for a commit's link.
+    web: webUrl((urls.find((x) => x.name === "origin") ?? urls[0])?.url ?? ""),
     files: status.code === 0 ? parseStatus(status.stdout) : [],
     signature: [log.stdout, head.stdout, current.stdout, branches.stdout, remoteNames.stdout].join("\0"), scope: scopeOf({ all, remotes }),
   };
@@ -361,7 +364,7 @@ export class Graph {
     this.commits = commits; this.rows = rows; this.lanes = width;
     this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes)]));
     this.index = new Map(commits.map((c, i) => [c.hash, i]));
-    this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, remotes: this.remoteNames };
+    this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, remotes: this.remoteNames, web: this.web };
     this.state = commits.length ? "ready" : "empty"; this.error = null;
     if (this.selected && !this.index.has(this.selected)) { this.selected = null; this.details = null; this.diff = null; }
   }
@@ -838,11 +841,18 @@ export class Graph {
             .child(Scrollbar.vertical(this.diffId).viewport_from_layout().absolute().inset_0())));
     }
     const title = commit.uncommitted ? "Uncommitted changes" : `Commit ${commit.hash.slice(0, 8)}`;
+    const site = this.web?.split("/")[2] === "github.com" ? "GitHub" : this.web?.split("/")[2];
+    const pr = commit.subject?.match(/\(#(\d+)\)\s*$/)?.[1] ?? commit.subject?.match(/^Merge pull request #(\d+)/)?.[1];
     const body = v_flex().id("graph-details").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).gap(4);
     const pane = (content) => v_flex().flex_none().h(320).border_t(1).border_color(t.border)
       .child(top.child(div().flex_1().text_color(t.muted).child(title))
         .when(Boolean(commit.uncommitted), (e) => e.child(div().id("graph-open-changes").px(6).py(1).rounded(0).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click(() => showChanges()).child("Open Changes")))
+        // The commit's page on the repository's site, and its pull request when the subject names one.
+        .when(Boolean(this.web) && !commit.uncommitted && Boolean(pr), (e) => e.child(div().id("graph-open-pr").px(6).py(1).rounded(0).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click(() => openUrl(`${this.web}/pull/${pr}`)).child(`#${pr}`)))
+        .when(Boolean(this.web) && !commit.uncommitted, (e) => e.child(h_flex().id("graph-open-web").px(6).py(1).gap(5).items_center().rounded(0).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => openUrl(`${this.web}/commit/${commit.hash}`)).child(svg(icon("github")).size(13).flex_none()).child(site)))
         .child(close))
       .child(content);
     if (d?.error) return pane(body.child(div().text_color(t.ansi1).child(d.error)));
@@ -878,7 +888,7 @@ export class Graph {
 
   diffRow({ kind, number, text, runs }, t) {
     if (kind === "@") return div().w_full().px(12).h(DIFF_ROW).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(DIFF_ROW).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+    return h_flex().w_full().h(DIFF_ROW).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "26")).when(kind === "-", (e) => e.bg(t.ansi1 + "26"))
       .child(div().w(34).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(runs
         ? h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(runs.map((run) => div().flex_none().text_color(run.color).child(run.text)))

@@ -190,7 +190,7 @@ export default class Files extends View {
     this.pinned = localStorage.getItem("tree") !== "hidden"; this.width = 0;
     this.rendered = localStorage.getItem("markdown") !== "source";
     // Search: the query, every file (listed on the first search), the ranked hits, the chosen one.
-    this.query = ""; this.files = null; this.hits = []; this.at = 0; this.hitScroll = VirtualListScrollHandle.new();
+    this.query = ""; this.files = null; this.hits = []; this.at = 0; this.hitScroll = VirtualListScrollHandle.new(); this.treeScroll = VirtualListScrollHandle.new();
     this.searchHandle = cx.focus_handle();
     this.input = InputState.new();
     this.input.on("change", (_e, cx) => this.setQuery(this.input.value(), cx));
@@ -210,6 +210,14 @@ export default class Files extends View {
     // Blame: on or off (remembered), the open file's lines' commits, a note while it loads or
     // why there is none, the commit picked (its card), the repo's GitHub page.
     this.word = null; this.wordRe = null; this.lastClick = null;
+    // A drawn file's selection (dragged, by character: where it started and where it is now)
+    // and the find bar over it (the text asked, where it is, the one shown).
+    this.sel = null; this.pressing = false; this.dragged = false; this.codeHandle = cx.focus_handle();
+    this.find = null; this.findFocused = false; this.findInput = InputState.new();
+    this.findInput.on("change", (_e, cx) => this.setFind(this.findInput.value(), cx));
+    this.findInput.on("submit", (_e, cx) => this.stepFind(1, cx));
+    this.findInput.on("focus", () => { this.findFocused = true; });
+    this.findInput.on("blur", () => { this.findFocused = false; });
     this.blameOn = localStorage.getItem("blame") === "on"; this.blameW = Number(localStorage.getItem("blameWidth")) || BLAME_W; this.blameDrag = false; this.blame = null; this.blameNote = null; this.commit = null;
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
@@ -458,6 +466,7 @@ export default class Files extends View {
     this.code?.release(); this.code = null; this.view = null; this.markdown = null; this.file = path; this.fileError = null;
     this.shownDark = isDark(); // the appearance the preview was colored for (see render)
     this.mark = null; this.picks = null; this.cmd = this.alt = false;
+    this.sel = null; this.pressing = false; this.find = null;
     this.blame = null; this.blameNote = null; this.commit = null; this.githubUrl = null;
     if (!path) this.history = [];
     if (!path || !cx) return;
@@ -594,6 +603,70 @@ export default class Files extends View {
     });
   }
 
+  // A drawn line's text, as shown (tabs are two spaces there).
+  lineText(index) { return this.view.runs(index).map(r => r.text).join(""); }
+
+  // The selection in reading order ({a, b}: line and column each), or null with nothing selected.
+  selected() {
+    const s = this.sel;
+    if (!s || !this.view || (s.anchor.line === s.head.line && s.anchor.col === s.head.col)) return null;
+    const forward = s.anchor.line < s.head.line || (s.anchor.line === s.head.line && s.anchor.col < s.head.col);
+    return forward ? { a: s.anchor, b: s.head } : { a: s.head, b: s.anchor };
+  }
+
+  // ⌘C (Ctrl+C): the selected text.
+  copySelection(cx) {
+    const sel = this.selected();
+    if (!sel) return;
+    const lines = [];
+    for (let i = sel.a.line; i <= sel.b.line && i < this.view.count; i++) {
+      const text = this.lineText(i);
+      lines.push(text.slice(i === sel.a.line ? sel.a.col : 0, i === sel.b.line ? sel.b.col : text.length));
+    }
+    cx.write_to_clipboard(lines.join("\n"));
+    this.say(lines.length > 1 ? `Copied ${lines.length} lines` : "Copied", cx);
+  }
+
+  // ⌘F (Ctrl+F): the find bar, on the selected text when it is within one line.
+  openFind(cx) {
+    if (!this.view) return;
+    const sel = this.selected(), text = sel && sel.a.line === sel.b.line ? this.lineText(sel.a.line).slice(sel.a.col, sel.b.col) : null;
+    if (!this.find) this.find = { query: "", len: 0, hits: [], rows: new Map(), at: 0 };
+    if (text) { this.findInput.set_value(text); this.setFind(text, cx); }
+    // The field is drawn on the next frame: it takes the keyboard once it is there.
+    cx.spawn(async cx => { await cx.sleep(30); if (this.find) this.findInput.focus(); cx.notify(); });
+    cx.notify();
+  }
+
+  closeFind(cx) {
+    this.find = null;
+    this.codeHandle.focus();
+    cx.notify();
+  }
+
+  // Every place the text is in the drawn file (any case), the first one at or below the top line shown.
+  setFind(query, cx) {
+    if (!this.find || !this.view) return;
+    const q = query.toLowerCase(), hits = [], rows = new Map();
+    if (q) for (let i = 0; i < this.view.count && hits.length < 5000; i++) {
+      const text = this.lineText(i).toLowerCase();
+      for (let c = text.indexOf(q); c >= 0; c = text.indexOf(q, c + q.length)) { hits.push({ line: i, col: c }); rows.set(i, [...(rows.get(i) ?? []), c]); }
+    }
+    const top = Math.floor(Math.abs(this.codeScroll.offset().y) / ROW);
+    const at = Math.max(0, hits.findIndex(h => h.line >= top));
+    this.find = { query, len: q.length, hits, rows, at };
+    if (hits.length) this.codeScroll.scroll_to_item(hits[at].line, "center");
+    cx.notify();
+  }
+
+  stepFind(step, cx) {
+    const f = this.find;
+    if (!f?.hits.length) return;
+    f.at = (f.at + step + f.hits.length) % f.hits.length;
+    this.codeScroll.scroll_to_item(f.hits[f.at].line, "center");
+    cx.notify();
+  }
+
   // A run's text in pieces, the lit name's occurrences marked.
   lit(text) {
     if (!this.wordRe || !text.includes(this.word)) return [{ text, lit: false }];
@@ -693,17 +766,55 @@ export default class Files extends View {
     const s = syntax(), strings = new Set([s.string, s["string.escape"]].map(c => c.toLowerCase()));
     const linked = Boolean(view.code) && (this.cmd || this.alt) && !this.picks;
     const blame = this.blameOn, left = numbers + gap + (blame ? this.blameW + BLAME_GAP : 0);
+    // What is marked on a line: the selection's part of it and the find bar's hits (the one shown apart).
+    const sel = this.selected(), find = this.find, shown = find?.hits[find.at];
+    const spans = index => {
+      const out = [];
+      if (sel && index >= sel.a.line && index <= sel.b.line) out.push({ from: index === sel.a.line ? sel.a.col : 0, to: index === sel.b.line ? sel.b.col : Infinity, kind: "sel" });
+      for (const col of find?.rows.get(index) ?? []) out.push({ from: col, to: col + find.len, kind: shown.line === index && shown.col === col ? "at" : "hit" });
+      return out;
+    };
+    // A line's pieces cut where a mark starts or ends, each with the mark it is under.
+    const paint = (index, pieces) => {
+      const marks = spans(index);
+      if (!marks.length) return pieces;
+      const out = [];
+      let at = 0;
+      for (const p of pieces) {
+        const end = at + p.text.length;
+        const cuts = [...new Set([at, end, ...marks.flatMap(m => [m.from, m.to]).filter(c => c > at && c < end)])].sort((x, y) => x - y);
+        for (let k = 0; k + 1 < cuts.length; k++) {
+          const kinds = marks.filter(m => m.from <= cuts[k] && cuts[k + 1] <= m.to).map(m => m.kind);
+          out.push({ ...p, text: p.text.slice(cuts[k] - at, cuts[k + 1] - at), mark: kinds.includes("at") ? "at" : kinds.includes("sel") ? "sel" : kinds.includes("hit") ? "hit" : null });
+        }
+        at = end;
+      }
+      return out;
+    };
     const row = index => h_flex().h(ROW).flex_none().items_center().whitespace_nowrap()
       .when(blame && Boolean(this.commit) && this.blame?.[index]?.sha === this.commit?.sha, el => el.bg(t.accent + "1a"))
       .when(index === this.mark, el => el.bg(t.selected))
       .when(blame, el => el.child(this.blameCell(index, t)))
       .when(linked, el => el.id(`files-row-${index}`).cursor_pointer().hover(el => el.bg(t.hover)))
       .child(div().w(numbers).mr(gap).flex_none().text_right().text_color(t.dim).child(String(index + 1)))
-      .children(view.runs(index).flatMap(run => this.lit(run.text).map(p =>
-        div().flex_none().text_color(p.lit ? t.accent_foreground : run.color).when(p.lit, el => el.bg(t.accent)).child(p.text))));
+      .children(paint(index, view.runs(index).flatMap(run => this.lit(run.text).map(p => ({ ...p, color: run.color })))).map(p =>
+        div().flex_none().text_color(p.mark === "at" || (p.lit && !p.mark) ? t.accent_foreground : p.color)
+          .when(p.mark === "sel", el => el.bg(t.selection)).when(p.mark === "hit", el => el.bg(t.accent + "55"))
+          .when(p.mark === "at" || (p.lit && !p.mark), el => el.bg(t.accent)).child(p.text)))
+      // A selection that goes on to the next line shows the line's end as taken too.
+      .when(Boolean(sel) && index >= sel.a.line && index < sel.b.line, el => el.child(div().w(CHAR).h_full().flex_none().bg(t.selection)));
     // The column under the pointer: positions come in window pixels, widths before the zoom.
     const column = x => Math.floor(x / (settings().zoom || 1) / CHAR - left / CHAR);
+    // The line and the gap between characters under the pointer (the list scrolls inside the sheet).
+    const point = e => {
+      const zoom = settings().zoom || 1;
+      const line = Math.max(0, Math.min(view.count - 1, Math.floor((e.local_position.y / zoom + Math.abs(this.codeScroll.offset().y)) / ROW)));
+      const col = Math.max(0, Math.min(this.lineText(line).length, Math.round((e.local_position.x / zoom - left) / CHAR)));
+      return { line, col };
+    };
     const clicked = (key, cx) => {
+      // The end of a drag (or a ⇧-click) selected text: not a click on the line.
+      if (this.dragged) { this.dragged = false; return; }
       if (blame && this.pointerX !== undefined && this.pointerX / (settings().zoom || 1) < this.blameW) { this.pickCommit(Number(key), cx); return; }
       // A second plain click on the same line soon after: light the name under the pointer.
       if (!this.cmd && !this.alt && this.pointerX !== undefined) {
@@ -736,12 +847,42 @@ export default class Files extends View {
       }
     };
     return div().id("files-code").flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(12)
+      // ⌘ on a Mac; on Linux the same keys come as Ctrl or Ctrl+Shift.
+      .track_focus(this.codeHandle).on_key_down((e, cx) => {
+        const cmd = e.modifiers.platform || e.modifiers.control, k = (e.key ?? "").toLowerCase();
+        if (cmd && k === "f") this.openFind(cx);
+        else if (k === "escape" && this.find) this.closeFind(cx);
+        else if (this.find && this.findFocused && (k === "down" || k === "up")) this.stepFind(k === "down" ? 1 : -1, cx);
+        else if (this.findFocused) return; // the field's own keys
+        else if (cmd && k === "c" && this.selected()) this.copySelection(cx);
+        else if (cmd && k === "a") { this.sel = { anchor: { line: 0, col: 0 }, head: { line: view.count - 1, col: this.lineText(view.count - 1).length } }; cx.notify(); }
+        else if (k === "escape" && this.sel) { this.sel = null; cx.notify(); }
+        else return;
+        cx.stop_propagation();
+      })
       .when(Boolean(view.code), el => el.on_hover((hovered, cx) => { if (!hovered && (this.cmd || this.alt)) { this.cmd = this.alt = false; cx.notify(); } }))
       .child(div().id("files-code-x").size_full().overflow_x_scrollbar()
         .child(div().id("files-code-sheet").relative().w_full().min_w(left + view.width + 24).h_full()
           // ⌘ is read off pointer moves: the panel has no keyboard focus to see the key itself.
+          // A press starts a selection (⇧: carries the one there on), a drag takes it along.
+          .on_mouse_down("left", (e, cx) => {
+            this.dragged = false;
+            if (this.picks || this.cmd || this.alt || !e.local_position) return;
+            if (blame && e.local_position.x / (settings().zoom || 1) < this.blameW) return;
+            const p = point(e), carry = e.modifiers.shift && Boolean(this.sel);
+            this.sel = { anchor: carry ? this.sel.anchor : p, head: p };
+            this.pressing = true; this.dragged = carry;
+            if (!this.findFocused) this.codeHandle.focus(); // so ⌘C and ⌘F reach this panel
+            cx.notify();
+          })
+          .on_mouse_up("left", () => { this.pressing = false; })
           .when(true, el => el.on_mouse_move((e, cx) => {
             this.pointerX = e.local_position.x;
+            if (this.pressing && e.pressed_button !== "left") this.pressing = false;
+            if (this.pressing) {
+              const p = point(e);
+              if (p.line !== this.sel.head.line || p.col !== this.sel.head.col) { this.sel = { anchor: this.sel.anchor, head: p }; this.dragged = true; cx.notify(); }
+            }
             this.cmd = Boolean(view.code && e.modifiers.platform); this.alt = Boolean(view.code && e.modifiers.alt);
             // While ⌘ or ⌥ is held, every move redraws so the lit row follows the pointer
             // (the hover style is only re-read when the list paints).
@@ -769,6 +910,16 @@ export default class Files extends View {
             .on_mouse_up("left", (_e, cx) => { this.blameDrag = false; localStorage.setItem("blameWidth", String(this.blameW)); cx.notify(); })
             .on_hover((hovered, cx) => { if (!hovered && this.blameDrag) { this.blameDrag = false; localStorage.setItem("blameWidth", String(this.blameW)); cx.notify(); } })))))
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
+      .when(Boolean(find), el => el.child(h_flex().id("files-find").absolute().top(6).right(18).w(280).h(30).px(8).gap(6).items_center().rounded(0)
+        .bg(t.popover).border_1().border_color(t.accent).shadow_lg().font_family(settings().ui_font_family ?? settings().font_family ?? "JetBrains Mono")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(svg("mods/sapphire-files/search.svg").size(13).flex_none().text_color(t.dim))
+        .child(Input.new(this.findInput).flex_1().min_w(0).h_full().text_size(12).text_color(t.foreground))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(find.hits.length ? `${find.at + 1}/${find.hits.length}` : find.query ? "0" : ""))
+        .children([["prev", "↑", -1], ["next", "↓", 1]].map(([name, glyph, step]) => div().id(`files-find-${name}`).w(18).flex_none().text_center().cursor_pointer().text_color(t.muted)
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.stepFind(step, cx)).child(glyph)))
+        .child(h_flex().id("files-find-close").size(18).flex_none().items_center().justify_center().cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => this.closeFind(cx)).child(svg("mods/sapphire-files/x.svg").size(12).text_color(t.dim)))))
       .when(blame && Boolean(this.commit), el => el.child(this.commitCard(t)))
       .when(Boolean(this.picks), el => el.child(this.picksView(t)));
   }
@@ -799,21 +950,28 @@ export default class Files extends View {
         .child(v_flex().id("files-picks-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows)));
   }
 
-  rows(prefix, depth, out, t) {
+  // The tree's visible rows, flattened in order: what each is, not its elements (a virtual
+  // list builds those for the rows on screen, when it asks).
+  rows(prefix, depth, out) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(0).cursor_pointer()
-        .when(path === this.file, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .child(entry.dir ? svg(`mods/sapphire-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/sapphire-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      out.push({ path, name: entry.name, dir: entry.dir, depth, open });
+      if (entry.dir && open) this.rows(path, depth + 1, out);
     }
     return out;
+  }
+
+  // One tree row. No handlers here: a virtual list takes its rows' clicks itself (on_item_click in tree).
+  treeRow({ path, name, dir, depth, open }, t) {
+    const mark = this.marks[`${this.root}/${path}`];
+    return h_flex().h(28).mx(6).pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(0).cursor_pointer().overflow_hidden().whitespace_nowrap()
+      .when(path === this.file, el => el.bg(t.selection)).when(path !== this.file, el => el.hover(s => s.bg(t.hover)))
+      .child(dir ? svg(`mods/sapphire-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+      .child(svg(`mods/sapphire-files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().child(name))
+      .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
   }
 
   // Changes' "Open in Files": a full path asked for (shared "files.request"), opened once its
@@ -824,13 +982,18 @@ export default class Files extends View {
     if (!want || want.at === this.requestAt || !this.root || Date.now() - want.at > 10000) return;
     this.requestAt = want.at;
     const base = this.root.replace(/\/+$/, "") + "/";
-    if (want.path.startsWith(base)) this.open(want.path.slice(base.length), cx);
+    if (want.path.startsWith(base)) { const path = want.path.slice(base.length); this.open(path, cx); this.scrollTo = { path, at: Date.now() }; }
     else this.say("That file is outside this folder", cx);
   }
 
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
-    this.takeRequest(cx);
+    // Taken after this frame: opening expands folders and redraws, which a render can't do.
+    const want = shared("files.request");
+    if (want && want.at !== this.requestAt && want.at !== this.requestQueued) {
+      this.requestQueued = want.at;
+      cx.spawn(async cx => { await cx.sleep(0); this.takeRequest(cx); cx.notify(); });
+    }
     // A light/dark switch: the open preview was colored for the other appearance, redo it.
     if (this.file && this.shownDark !== undefined && this.shownDark !== isDark()) this.show(this.file, cx);
     const t = theme(), open = Boolean(this.file), left = panelOnLeft();
@@ -884,10 +1047,22 @@ export default class Files extends View {
           .on_item_click((path, cx) => { const i = this.hits.findIndex(found => found.file.path === path); if (i >= 0) { this.at = i; this.open(path, cx); } }))
         .child(Scrollbar.vertical("files-hits").viewport_from_layout().absolute().inset_0())
       : div().flex_1().min_h(0).p(14).text_size(12).text_color(t.dim).child(this.searchError || (this.files ? "No files match" : "Searching…"));
-    const tree = () => v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6)
-      .children(this.rows("", 0, [], t))
-      .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
-      .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")));
+    // A virtual list, so code can scroll it: Changes' "Open in Files" puts the file at the top
+    // once its folders have loaded (given up after a few seconds, or if another file is opened).
+    const tree = () => {
+      const paths = this.rows("", 0, []);
+      if (this.scrollTo && (this.scrollTo.path !== this.file || Date.now() - this.scrollTo.at > 5000)) this.scrollTo = null;
+      const target = this.scrollTo ? paths.findIndex(p => p.path === this.scrollTo.path) : -1;
+      if (target >= 0) { this.treeScroll.scroll_to_item(target, "top"); this.scrollTo = null; }
+      if (paths.length && !this.error) return div().flex_1().min_h(0).relative().pt(6)
+        .child(v_virtual_list("files-tree", paths.length, 28, i => paths[i]?.path ?? String(i), range => paths.slice(range.start, range.end).map(row => this.treeRow(row, t)))
+          .track_scroll(this.treeScroll).size_full()
+          .on_item_click((path, cx) => { const row = paths.find(p => p.path === path); if (row) row.dir ? this.toggle(path, cx) : this.show(path, cx); }))
+        .child(Scrollbar.vertical("files-tree").viewport_from_layout().absolute().inset_0());
+      return v_flex().id("files-tree").flex_1().min_h(0).p(6)
+        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")));
+    };
     return v_flex().id("files").size_full().min_h(0).rounded(0).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(open, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
@@ -909,6 +1084,10 @@ export default class Files extends View {
           .on_click((_e, cx) => { this.word = this.wordRe = null; cx.notify(); })
           .child(div().min_w(0).truncate().px(5).bg(t.accent).text_color(t.accent_foreground).child(this.word))
           .child(div().flex_none().text_color(t.dim).child(`${this.wordHits()}×`))))
+        .when(open && Boolean(this.view), el => el.child(h_flex().id("files-find-toggle").size(24).flex_none().items_center().justify_center().cursor_pointer()
+          .when(Boolean(this.find), el => el.bg(t.selected)).hover(s => s.bg(t.hover)).tooltip("Find in file")
+          .on_click((_e, cx) => this.find ? this.closeFind(cx) : this.openFind(cx))
+          .child(svg("mods/sapphire-files/search.svg").size(14).text_color(this.find ? t.foreground : t.dim))))
         .when(open, el => el.child(h_flex().id("files-blame").h(24).px(7).flex_none().items_center().cursor_pointer().text_size(11.5)
           .when(this.blameOn, el => el.bg(t.selected).text_color(t.foreground)).when(!this.blameOn, el => el.text_color(t.dim)).hover(s => s.bg(t.hover))
           .on_click((_e, cx) => this.toggleBlame(cx)).child("blame")))

@@ -4,7 +4,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, notify, theme, run } from "herdr";
 import { menuFor } from "./git.js";
-import { perform, openDialog, showChanges } from "./act.js";
+import { perform, openDialog, showChanges, openUrl } from "./act.js";
 
 // A glyph of this mod, or another mod's icon by its path (Herdr's own Changes icon).
 export const icon = (name) => (name.includes("/") ? name : `mods/git-graph/icons/${name}.svg`);
@@ -27,8 +27,9 @@ export class Menu {
       closeOverlay(overlay);
       run("tab.new", { folder: a.folder, ...(a.argv ? { name: a.name, argv: a.argv } : {}) });
     } else if (a.type === "openUrl") {
-      closeOverlay(overlay);
-      cx.open_url(a.url);
+      // Started here, then closed: a closed popup's tasks would be cancelled.
+      this.busy = i;
+      cx.spawn(async (cx) => { await openUrl(a.url); closeOverlay(overlay); cx.notify(); });
     } else if (a.type === "copy") {
       cx.write_to_clipboard(a.text);
       closeOverlay(overlay);

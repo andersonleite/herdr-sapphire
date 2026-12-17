@@ -4,8 +4,8 @@
   "selection": "#4a3f73",
   "cursor": "#bf9bfd",
   "ansi": [
-    "#1a1a1a", "#ef7a85", "#b6b6b6", "#c9b3ff", "#9e7afe", "#b592fb", "#8d8d8d", "#cecece",
-    "#5c5c5c", "#f7929b", "#ececec", "#e0d2ff", "#bf9bfd", "#d0b8ff", "#a4a4a4", "#ffffff"
+    "#1a1a1a", "#ef7a85", "#3fb950", "#c9b3ff", "#9e7afe", "#b592fb", "#8d8d8d", "#cecece",
+    "#5c5c5c", "#f7929b", "#56d364", "#e0d2ff", "#bf9bfd", "#d0b8ff", "#a4a4a4", "#ffffff"
   ],
   "colors": {
     "canvas": "#000000",

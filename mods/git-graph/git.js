@@ -187,7 +187,8 @@ export function menuFor(target, ctx) {
       section(!here && item(`Merge into ${cur}…`, "merge", { type: "merge", ref: hash, what: `commit ${short}` }),
         !here && item(`Rebase ${cur} on this commit…`, "rebase", { type: "rebase", ref: hash, what: `commit ${short}` }),
         item(`Reset ${cur} to this commit…`, "reset", { type: "reset", hash, short })),
-      section(item("Copy commit hash", "copy", { type: "copy", text: hash }),
+      section(ctx.web && item(`Open on ${ctx.web.split("/")[2] === "github.com" ? "GitHub" : ctx.web.split("/")[2]}`, "github", { type: "openUrl", url: `${ctx.web}/commit/${hash}` }),
+        item("Copy commit hash", "copy", { type: "copy", text: hash }),
         item("Copy commit subject", "copy", { type: "copy", text: c.subject })),
     ];
   }

@@ -36,3 +36,6 @@ export function showChanges() {
   run("layout.select", { stack: "panel-body", child: "changes" });
   run("layout.show", { id: "panel" });
 }
+
+// A page in the browser: `xdg-open` on Linux, `open` on macOS (as sapphire-changes does).
+export const openUrl = (url) => exec("sh", ["-c", 'if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else open "$1"; fi', "sh", url]).catch(() => null);
