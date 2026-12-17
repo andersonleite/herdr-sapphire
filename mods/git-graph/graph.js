@@ -758,7 +758,7 @@ export class Graph {
         .when(st?.dirty > 0, (e) => e.child(h_flex().mr(2).gap(4).items_center().text_color(t.blocked)
           .child(div().size(6).rounded(3).bg(t.blocked)).child(String(st.dirty))))
         .when(counts && st.ahead > 0, (e) => e.child(div().text_color(t.ansi2).child(`\u2191${st.ahead}`)))
-        .when(counts && st.behind > 0, (e) => e.child(div().text_color(t.ansi1).child(`\u2193${st.behind}`)))
+        .when(counts && st.behind > 0, (e) => e.child(div().text_color(t.accent).child(`\u2193${st.behind}`)))
         .when(Boolean(label), (e) => e.child(div().text_color(color).child(label))))
       .child(div().flex_1())
       // The newest tag, just before the branch (Show tags).

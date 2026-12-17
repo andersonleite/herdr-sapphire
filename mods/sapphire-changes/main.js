@@ -7,7 +7,20 @@ function github(url) {
   const m = url?.trim().match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
   return m ? `https://github.com/${m[1]}/${m[2]}` : null;
 }
-import { colorize } from "./diff-highlight.js";
+import { appearance, colorize } from "./diff-highlight.js";
+
+// Opaque GitHub-style diff fills: independent of the terminal's ANSI palette.
+// Keep the number gutter stronger, and readable even when the row is selected.
+const DIFF_COLORS = {
+  dark: {
+    "+": { background: "#183c29", gutter: "#245b38", foreground: "#aff5b4" },
+    "-": { background: "#4b2328", gutter: "#703139", foreground: "#ffdcd7" },
+  },
+  light: {
+    "+": { background: "#dafbe1", gutter: "#aceebb", foreground: "#116329" },
+    "-": { background: "#ffebe9", gutter: "#ffcecb", foreground: "#82071e" },
+  },
+};
 
 // Abre uma URL no navegador: `open` no macOS, `xdg-open` no Linux.
 const openUrl = (url) => exec("sh", ["-c", 'if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else open "$1"; fi', "sh", url]).catch(() => null);
@@ -322,9 +335,10 @@ export default class Changes extends View {
 
   diffRow({ kind, number, text, runs }, t, picked) {
     if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
+    const diff = DIFF_COLORS[appearance()][kind];
     const parts = (runs ?? [{ text, color: t.foreground }]).flatMap((run) => this.pieces(run.text).map((p) => ({ ...p, text: p.text.replace(/\t/g, TAB_TEXT), color: run.color })));
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "26")).when(kind === "-", (e) => e.bg(t.ansi1 + "26")).when(picked, (e) => e.bg(t.selected))
-      .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+    return h_flex().w_full().h(20).flex_none().gap(10).when(Boolean(diff), (e) => e.bg(diff.background)).when(picked, (e) => e.bg(t.selected))
+      .child(div().w(30).h(20).flex_none().text_right().text_color(diff ? diff.foreground : t.dim).when(Boolean(diff), (e) => e.bg(diff.gutter)).child(number === undefined ? "" : String(number)))
       .child(h_flex().flex_1().min_w(0).items_center().whitespace_nowrap().children(parts.map((p) =>
         div().flex_none().text_color(p.lit ? t.accent_foreground : p.color).when(p.lit, (e) => e.bg(t.accent).rounded(0)).child(p.text))));
   }
